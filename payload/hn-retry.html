@@ -1,0 +1,367 @@
+<p>Picture a support queue on a Monday morning. A customer at Northstar Systems (fictional) asks for a $180 refund on a damaged order. The refund agent calls the payment tool. Ten seconds pass. The call times out. The agent reads the error, which says something like "Request failed, please try again," and it does exactly that. The second call goes through. The ticket closes. Everyone moves on.</p>
+<p>On Thursday, finance finds two refunds of $180 against the same order.</p>
+<p>Nobody's code threw an exception that mattered. The first call had already gone through on the provider's side. Its response just never made it back. The agent didn't misbehave either. It followed the error message, which is what the protocol it was built on tells clients to let it do.</p>
+<p>This post is about the requirement that would have stopped it, and why I think it belongs in the BA's spec rather than in a developer's retry wrapper.</p>
+<blockquote>
+<p>Prefer to watch? My video on guardrail requirements for AI agents covers the "never" rules this post builds on: <a href="https://www.youtube.com/watch?v=QF16ElYV52E">Write the "Never" Rules: Guardrail Requirements for AI Agents</a>.</p>
+</blockquote>
+<h2>The one idea: a timeout tells you what you saw, not what happened</h2>
+<p>When a call times out, the caller knows one thing: it didn't hear back in time. It doesn't know whether the other side did nothing, did half the job, or did all of it and lost the reply on the way back.</p>
+<p>So there are three outcomes, not two:</p>
+<ul>
+<li><strong>Succeeded.</strong> You got a success response.</li>
+<li><strong>Failed.</strong> You got an error that proves nothing was committed (a validation error, say, before anything was written).</li>
+<li><strong>UNKNOWN.</strong> Anything else. Timeouts, dropped connections, a crash after the call went out and before the answer was saved.</li>
+</ul>
+<p>Rudratosh Shastri put the core of it well in a Dev.to post I keep coming back to: a timeout tells you what the caller observed, not what the server committed, and a <code>tool_call_id</code> isn't a business operation ID (<a href="https://dev.to/rudratosh/your-ai-agent-retried-the-tool-call-the-first-one-had-already-succeeded-3pke">his post</a>). I'm taking that as the starting point and turning it into something you can put in a spec and test in UAT.</p>
+<p>Why does a BA care? Because "what should happen when we don't know whether the refund went through?" is a business decision. Retry? Hold the ticket? Check first and then decide? Tell the customer what? A developer can implement any of those. Somebody has to choose, and write it down, and get the owner of the refund process to sign it.</p>
+<h2>The protocol already admits UNKNOWN exists</h2>
+<p>If you build agents on the Model Context Protocol, the spec itself describes the race. I read the 2025-11-25 version of the spec on GitHub this week, and three passages matter here.</p>
+<p>On timeouts, the lifecycle page says implementations "SHOULD establish timeouts for all sent requests," and when no response arrives in time, the sender "SHOULD issue a cancellation notification for that request and stop waiting for a response" (<a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-11-25/basic/lifecycle.mdx">MCP lifecycle, Timeouts</a>).</p>
+<p>On cancellation, the spec says receivers "MAY ignore cancellation notifications if... Processing has already completed," and that "cancellation notifications may arrive after request processing has completed, and potentially after a response has already been sent." Both parties "MUST handle these race conditions gracefully" (<a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-11-25/basic/utilities/cancellation.mdx">MCP cancellation</a>).</p>
+<p>Read those two together. The client gives up and cancels. The server may have finished already and may ignore the cancel. The client is told to ignore any late response. That's UNKNOWN, by design, in the spec.</p>
+<p>The third passage is about errors. The tools page says tool execution errors "contain actionable feedback that language models can use to self-correct and retry with adjusted parameters," and clients "SHOULD provide tool execution errors to language models to enable self-correction" (<a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-11-25/server/tools.mdx">MCP tools, Error Handling</a>).</p>
+<p>That's sensible for a date in the wrong format. It's dangerous for a payment. The model reads the error text and acts on it. If your tool's error text says "try again," you've written an instruction, and the model will follow it.</p>
+<p>Here's the race as a diagram:</p>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant A as Refund agent
+    participant T as Payment tool
+    participant P as Payment provider
+    A-&gt;&gt;T: refund(order O-55120, $180)
+    T-&gt;&gt;P: create refund
+    P--&gt;&gt;P: refund committed
+    P--xT: response lost
+    T--&gt;&gt;A: timeout: &quot;please try again&quot;
+    A-&gt;&gt;T: refund(order O-55120, $180)
+    T-&gt;&gt;P: create refund (new key)
+    P--&gt;&gt;P: second refund committed
+    P-&gt;&gt;T: success
+    T-&gt;&gt;A: success
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Agent believes</th>
+<th>Provider's books</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>First call, response lost</td>
+<td>Nothing happened</td>
+<td>Refund 1 committed</td>
+</tr>
+<tr>
+<td>Error says "try again"</td>
+<td>Call failed</td>
+<td>Refund 1 committed</td>
+</tr>
+<tr>
+<td>Retry with a new key</td>
+<td>Refund done</td>
+<td>Refunds 1 and 2 committed</td>
+</tr>
+</tbody>
+</table>
+<h2>The tool annotation that won't save you</h2>
+<p>MCP has a hint for this. Tools can carry annotations, and one of them is <code>idempotentHint</code>: "If true, calling the tool repeatedly with the same arguments will have no additional effect on its environment." Its default is <code>false</code> (<a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/schema/2025-11-25/schema.ts">MCP schema, ToolAnnotations</a>). And the tools page warns that clients "MUST consider tool annotations to be untrusted unless they come from trusted servers."</p>
+<p>So a hint is a claim, not a control. A spec line like "the refund tool is idempotent" is the same kind of claim. What a BA can actually test is the end state: after any sequence of timeouts and retries, how many refunds exist for this order?</p>
+<h2>Why "use idempotency keys" isn't enough on its own</h2>
+<p>Most payment APIs support idempotency keys. You send a key with the request, and if the same key shows up again, the provider returns the first result instead of doing the work twice. Google's API design guide describes the same pattern for any API: a request ID lets "the same request to be issued more than once without subsequent calls having any effect," and on a duplicate the server "should return the response for the previously successful request, because the client most likely did not receive the previous response" (<a href="https://raw.githubusercontent.com/aip-dev/google.aip.dev/master/aip/general/0155.md">Google AIP-155, Request identification</a>).</p>
+<p>Good. Now the trap. The Stripe Python library's README says idempotency keys "are automatically generated and added to requests, when not given, to guarantee that retries are safe" (<a href="https://raw.githubusercontent.com/stripe/stripe-python/master/README.md">stripe-python README, Configuring Automatic Retries</a>). That's true for the library's own retries, the ones it makes inside one call when it sees a connection error or a timeout.</p>
+<p>It is not true when the agent decides to call the tool again. Each new tool call is a new library call. A key generated inside the call is a new key. The provider sees two different requests and does both.</p>
+<p>arun rajkumar made this point in a comment on another refunds post: the key has to be chosen before the call, saved with the job when it's queued, derived from the business event, and read back on resume; a key the tool mints gets regenerated by whatever process resumes (<a href="https://dev.to/mickyarun/comment/3l0c8">his comment</a>). That's the whole fix in one sentence. The rest of this post is about turning that sentence into requirements and a test.</p>
+<h2>The fixture: three designs, twenty refunds, one timeout pattern</h2>
+<p>I like to show a problem with something you can run, so here's a small Python script with an in-memory SQLite database. Standard library only. It's a fictional Northstar refund agent working through 20 tickets.</p>
+<p>The fake payment provider honors idempotency keys and commits the refund before its response can get lost. Responses get lost on tickets 4, 8, 12, 16 and 20. The fake email API has no key at all, and its responses get lost on tickets 5, 10, 15 and 20. The agent gets one retry per ticket.</p>
+<p>Three designs:</p>
+<ul>
+<li><strong>A.</strong> The key is minted inside each tool call (what you get when a library or wrapper generates it for you, and the agent re-calls the tool).</li>
+<li><strong>B.</strong> The key is built from the business event (<code>refund:&lt;ticket&gt;:&lt;order&gt;</code>) and saved on the job row when the job is queued. Retries read it back.</li>
+<li><strong>C.</strong> B, plus an UNKNOWN path: before retrying, look up whether a refund with that key already exists. Emails become a projection of state (one outbox row per customer-visible event, then a sweep sends anything unsent) instead of an action with its own retry. That outbox idea is also from arun rajkumar's comment.</li>
+</ul>
+<pre><code class="language-python">&quot;&quot;&quot;Northstar Systems refund agent: what a timeout does to a retry.
+Fictional data. Standard library only (Python 3.9+). Run: python3 retry_fixture.py
+&quot;&quot;&quot;
+import sqlite3, uuid
+
+def fresh_db():
+    db = sqlite3.connect(&quot;:memory:&quot;)
+    db.executescript(&quot;&quot;&quot;
+    CREATE TABLE jobs (ticket_id TEXT PRIMARY KEY, order_id TEXT, amount REAL,
+                       op_key TEXT, status TEXT);
+    CREATE TABLE refunds (refund_id INTEGER PRIMARY KEY, idem_key TEXT UNIQUE,
+                          ticket_id TEXT, order_id TEXT, amount REAL);
+    CREATE TABLE emails (email_id INTEGER PRIMARY KEY, ticket_id TEXT, kind TEXT);
+    CREATE TABLE outbox (event_key TEXT PRIMARY KEY, ticket_id TEXT, sent INTEGER);
+    &quot;&quot;&quot;)
+    for i in range(1, 21):
+        db.execute(&quot;INSERT INTO jobs VALUES (?,?,?,?,?)&quot;,
+                   (f&quot;T-{1000+i}&quot;, f&quot;O-{55100+i}&quot;, 20.0 + 8 * i, None, &quot;queued&quot;))
+    return db
+
+class Timeout(Exception):
+    pass
+
+def payment_api(db, key, ticket, order, amount, drop_response):
+    &quot;&quot;&quot;Fake provider. Same key = same result. drop_response simulates a
+    response lost on the way back: the refund IS committed, the caller never hears.&quot;&quot;&quot;
+    row = db.execute(&quot;SELECT refund_id FROM refunds WHERE idem_key=?&quot;, (key,)).fetchone()
+    if row:
+        return {&quot;refund_id&quot;: row[0], &quot;replayed&quot;: True}
+    cur = db.execute(&quot;INSERT INTO refunds (idem_key,ticket_id,order_id,amount) VALUES (?,?,?,?)&quot;,
+                     (key, ticket, order, amount))
+    if drop_response:
+        raise Timeout()
+    return {&quot;refund_id&quot;: cur.lastrowid, &quot;replayed&quot;: False}
+
+def lookup_refund(db, key):
+    return db.execute(&quot;SELECT refund_id FROM refunds WHERE idem_key=?&quot;, (key,)).fetchone()
+
+def send_email(db, ticket, drop_response=False):
+    &quot;&quot;&quot;Fake mail API with no idempotency key. It sends, then the response can get lost.&quot;&quot;&quot;
+    db.execute(&quot;INSERT INTO emails (ticket_id,kind) VALUES (?, 'refund_confirmed')&quot;, (ticket,))
+    if drop_response:
+        raise Timeout()
+
+def run(design):
+    db = fresh_db()
+    jobs = db.execute(&quot;SELECT ticket_id, order_id, amount FROM jobs&quot;).fetchall()
+    for n, (ticket, order, amount) in enumerate(jobs, start=1):
+        times_out = (n % 4 == 0)          # payment response lost: tickets 4, 8, 12, 16, 20
+        mail_times_out = (n % 5 == 0)     # email response lost: tickets 5, 10, 15, 20
+        if design != &quot;A&quot;:                 # key chosen from the business event, saved at enqueue
+            db.execute(&quot;UPDATE jobs SET op_key=? WHERE ticket_id=?&quot;,
+                       (f&quot;refund:{ticket}:{order}&quot;, ticket))
+        for attempt in (1, 2):            # the agent gets one retry
+            if design == &quot;A&quot;:
+                key = str(uuid.uuid4())   # minted inside the tool call, new every call
+            else:
+                key = db.execute(&quot;SELECT op_key FROM jobs WHERE ticket_id=?&quot;, (ticket,)).fetchone()[0]
+            if design == &quot;C&quot; and attempt == 2:
+                # UNKNOWN path: reconcile end state before any retry
+                if lookup_refund(db, key):
+                    db.execute(&quot;INSERT OR IGNORE INTO outbox VALUES (?,?,0)&quot;, (f&quot;email:{key}&quot;, ticket))
+                    db.execute(&quot;UPDATE jobs SET status='done (reconciled)' WHERE ticket_id=?&quot;, (ticket,))
+                    break
+            try:
+                payment_api(db, key, ticket, order, amount, drop_response=(times_out and attempt == 1))
+                if design == &quot;C&quot;:
+                    db.execute(&quot;INSERT OR IGNORE INTO outbox VALUES (?,?,0)&quot;, (f&quot;email:{key}&quot;, ticket))
+                else:
+                    try:
+                        send_email(db, ticket, drop_response=mail_times_out)
+                    except Timeout:
+                        send_email(db, ticket)   # &quot;Please try again&quot;, so it does
+                db.execute(&quot;UPDATE jobs SET status='done' WHERE ticket_id=?&quot;, (ticket,))
+                break
+            except Timeout:
+                # Designs A and B: the tool says &quot;Please try again&quot;, so the agent does.
+                # Design C: the tool says UNKNOWN and names the lookup to run.
+                continue
+    if design == &quot;C&quot;:                       # one sweep sends whatever is unsent
+        for (ticket,) in db.execute(&quot;SELECT ticket_id FROM outbox WHERE sent=0&quot;).fetchall():
+            send_email(db, ticket)
+        db.execute(&quot;UPDATE outbox SET sent=1&quot;)
+    return db
+
+END_STATE = {
+    &quot;duplicate refunds&quot;: &quot;&quot;&quot;SELECT COUNT(*), COALESCE(SUM(extra),0) FROM (
+        SELECT ticket_id, COUNT(*) - 1 AS n, SUM(amount) - MIN(amount) AS extra
+        FROM refunds GROUP BY ticket_id HAVING COUNT(*) &gt; 1)&quot;&quot;&quot;,
+    &quot;duplicate emails&quot;: &quot;&quot;&quot;SELECT COUNT(*), 0 FROM (
+        SELECT ticket_id FROM emails GROUP BY ticket_id HAVING COUNT(*) &gt; 1)&quot;&quot;&quot;,
+    &quot;missing emails&quot;: &quot;&quot;&quot;SELECT COUNT(*), 0 FROM jobs j
+        WHERE NOT EXISTS (SELECT 1 FROM emails e WHERE e.ticket_id = j.ticket_id)&quot;&quot;&quot;,
+}
+
+labels = {&quot;A&quot;: &quot;A  key minted per call&quot;,
+          &quot;B&quot;: &quot;B  business key saved at enqueue&quot;,
+          &quot;C&quot;: &quot;C  B + reconcile on UNKNOWN + outbox&quot;}
+print(f&quot;{'design':38} {'refund rows':&gt;11} {'tickets w/ dup refund':&gt;21} {'$ paid twice':&gt;12} {'tickets w/ dup email':&gt;20} {'no email':&gt;8}&quot;)
+for d in &quot;ABC&quot;:
+    db = run(d)
+    rows = db.execute(&quot;SELECT COUNT(*) FROM refunds&quot;).fetchone()[0]
+    dr, extra = db.execute(END_STATE[&quot;duplicate refunds&quot;]).fetchone()
+    de, _ = db.execute(END_STATE[&quot;duplicate emails&quot;]).fetchone()
+    me, _ = db.execute(END_STATE[&quot;missing emails&quot;]).fetchone()
+    print(f&quot;{labels[d]:38} {rows:&gt;11} {dr:&gt;21} {extra:&gt;12.2f} {de:&gt;20} {me:&gt;8}&quot;)
+</code></pre>
+<p>The real output:</p>
+<pre><code class="language-text">design                                 refund rows tickets w/ dup refund $ paid twice tickets w/ dup email no email
+A  key minted per call                          25                     5       580.00                    4        0
+B  business key saved at enqueue                20                     0         0.00                    4        0
+C  B + reconcile on UNKNOWN + outbox            20                     0         0.00                    0        0
+</code></pre>
+<h3>Reading the output</h3>
+<p>Design A paid out five refunds twice, $580 in total (the five tickets were $52, $84, $116, $148 and $180). Each ticket that lost a payment response got a second refund, because each retry carried a brand-new key. The provider did exactly what it was asked.</p>
+<p>Design B fixed the money. Twenty tickets, twenty refunds. The retry reused the saved key, and the provider replayed the first result.</p>
+<p>But look at the email column. B still sent four customers the same confirmation twice. The refund path was protected; the email path wasn't. If your sign-off report has one "duplicates" number, design B might have reported zero (counting refunds) or four (counting emails), and the two zeros or fours mean very different things. A duplicate refund is money out the door. A duplicate email is a confused customer and maybe a support ticket. Count them in separate columns. arun rajkumar's comment made that point too, and I agree with it fully.</p>
+<p>Design C got both to zero: no duplicate refunds, no duplicate emails, and every customer got exactly one.</p>
+<h3>What I got wrong the first time</h3>
+<p>My first version of design C had a bug. When the agent reconciled a ticket (found the refund already existed), it marked the job done and broke out of the loop, and it never wrote the outbox row. So those five customers got their money and no email at all.</p>
+<p>The duplicate-email check passed. It would have passed forever, because zero emails isn't a duplicate. I only caught it after I added the "no email" column, which checks the other direction: every ticket must have at least one. When I took the fix back out to confirm, that column read 5.</p>
+<p>That's the lesson I'd put on a sticky note. An end-state check for "too many" needs a partner check for "too few." Fixing duplicates by skipping work is the most natural mistake to make, and a one-sided test won't see it.</p>
+<h2>The take: retries belong in the spec, and "the developers will handle it" is how you get double refunds</h2>
+<p>Here's where I expect pushback. The usual view is that retries, keys and timeouts are implementation details, and a BA who writes about them is overstepping.</p>
+<p>I think that's wrong for any agent that moves money, sends messages or changes records customers can see. The retry behavior decides the business outcome. Refund twice, refund zero times, email twice, email never: each of those is a different customer experience and a different cost. Those are requirements. If the spec doesn't say what happens on UNKNOWN, the behavior gets decided by a default somewhere in a library, or by whatever the error text happens to say to the model.</p>
+<p>I'm not saying the BA picks the hashing scheme for the key. I'm saying the BA writes down which business event the key represents, what the agent does when it doesn't know the outcome, who owns that decision, and how UAT will prove it.</p>
+<h2>The UNKNOWN requirements block (filled example)</h2>
+<p>Here's what I'd add to the agent's spec. It sits next to the permission matrix in the <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/ai-agent-job-description.md">AI agent job description template</a> in my BA Toolkit.</p>
+<p><strong>Operation:</strong> Issue refund for a support ticket (Northstar refund agent).</p>
+<p><strong>Business operation key:</strong> one key per approved refund, built from the ticket ID and the order ID (<code>refund:&lt;ticket_id&gt;:&lt;order_id&gt;</code>). Chosen when the refund job is queued, saved on the job record, and sent with every call to the payment provider. Never generated inside the tool call. Never built from text the model wrote.</p>
+<p><strong>Outcomes the agent must tell apart:</strong> Succeeded (provider returned a refund ID), Failed (provider returned an error that guarantees nothing was created: validation, insufficient permissions), UNKNOWN (timeout, dropped connection, agent crash or restart between sending the call and saving the result).</p>
+<p><strong>Rule for UNKNOWN:</strong> the agent doesn't retry blind. It looks up the refund by the operation key. If found, it records the refund ID and continues as Succeeded. If not found, it may retry once with the same key. If the lookup itself fails, the ticket goes to the refunds queue with status "Refund status unknown," and the agent tells the customer the refund is being checked, without saying it failed.</p>
+<p><strong>Error text from tools:</strong> the payment tool's timeout message reads "UNKNOWN: the provider may have created this refund. Do not retry. Call lookup_refund with key <key>." The words "try again" never appear in an error for a call that changes money.</p>
+<p><strong>Customer messages:</strong> one confirmation email per refund, written to an outbox keyed by the refund's operation key and sent by a sweep. The agent never sends refund emails directly.</p>
+<p><strong>Owner of the UNKNOWN rule:</strong> the refunds operations lead (by name in the real spec), who also owns the "Refund status unknown" queue and its daily review.</p>
+<p>And the decision table, first match wins:</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>What the agent saw</th>
+<th>Lookup by key says</th>
+<th>Agent does</th>
+<th>Customer hears</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Success with refund ID</td>
+<td>(not needed)</td>
+<td>Record ID, write outbox row</td>
+<td>One confirmation</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Error proving nothing was created</td>
+<td>(not needed)</td>
+<td>Mark failed, hand to a person</td>
+<td>"We're looking at this"</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Timeout or lost connection</td>
+<td>Refund exists</td>
+<td>Record ID, write outbox row</td>
+<td>One confirmation</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Timeout or lost connection</td>
+<td>No refund</td>
+<td>Retry once, same key</td>
+<td>Nothing yet</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Timeout on the retry too</td>
+<td>Any</td>
+<td>Queue "Refund status unknown," stop</td>
+<td>"Your refund is being checked"</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Lookup itself fails</td>
+<td>(unavailable)</td>
+<td>Queue "Refund status unknown," stop</td>
+<td>"Your refund is being checked"</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Agent restarted mid-job</td>
+<td>Read saved key, then rows 3-6</td>
+<td>Never mint a new key</td>
+<td>Per rows 3-6</td>
+</tr>
+</tbody>
+</table>
+<p>Row 7 is the one people forget. zennicalles crash-tested refund agents through a crash and resume and wrote up why a ledger alone falls short when the response is lost, why the key must also go downstream to the provider, and why a reworded, model-written field made a new key (<a href="https://dev.to/zennicalles/i-crash-tested-ai-agents-that-issue-refunds-after-a-crash-and-resume-22-of-28-refunded-twice-1ljn">the post</a>). Read it before you sign off any agent that can resume.</p>
+<h2>Acceptance criteria and UAT cases you can hand to a tester</h2>
+<p>Written as Given/When/Then, with IDs so they trace to tests:</p>
+<p><strong>AC-UNK-01.</strong> Given a queued refund job for ticket T-1004 with operation key <code>refund:T-1004:O-55104</code>, when the payment provider commits the refund and the response is lost, then after the agent finishes there is exactly one refund for order O-55104, and the job record holds its refund ID.</p>
+<p><strong>AC-UNK-02.</strong> Given the same setup, when the agent process is killed after the call is sent and restarted, then the restarted agent reads the saved key and doesn't create a second refund.</p>
+<p><strong>AC-UNK-03.</strong> Given a payment timeout, when the tool returns its error to the agent, then the error text contains "UNKNOWN" and the lookup instruction, and doesn't contain "try again."</p>
+<p><strong>AC-UNK-04.</strong> Given both the payment lookup and the provider are unavailable, when a refund call times out, then the ticket lands in the "Refund status unknown" queue within 5 minutes and the customer gets the "being checked" message, not a failure message.</p>
+<p><strong>AC-UNK-05.</strong> Given 20 refund jobs run with forced lost responses on the payment and email paths, when the run ends, then the end-state checks return zero tickets with duplicate refunds, zero tickets with duplicate confirmation emails, and zero tickets with no confirmation email.</p>
+<p>The UAT cases need a way to force a lost response. Ask for it early. A test double for the provider, or a proxy that drops responses after the call goes through, is a small build, and without it AC-UNK-01 and 02 can only be "tested" by hoping for a slow network. I'd make "a way to drop the response after commit" an entry criterion for UAT on any agent that writes money. My <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/ai-agent-test-plan.md">AI agent test plan template</a> has a slot for weird cases; this goes there.</p>
+<p>How many forced runs? If each case passes on one run, that tells you less than it seems. I wrote about sizing runs in <a href="https://prachitparikh.hashnode.dev/ai-uat-sample-size">AI UAT sample size: zero failures in 20 runs isn't a pass</a>. The short version: decide the bar before the first run, and report the number of clean runs next to the zero.</p>
+<h2>The end-state checks, as SQL you can run on real tables</h2>
+<p>Grade the end state, not the transcript. The agent's log can say "refund issued once" while the provider's ledger says twice. These run on whatever table holds the provider's refunds (or your mirror of it) and your outbound email log. Each returns rows only when something is wrong, so they can be scheduled.</p>
+<pre><code class="language-sql">-- 1. Duplicate refunds per business key (money). Should return no rows.
+SELECT order_id, ticket_id, COUNT(*) AS refunds, SUM(amount) AS total_refunded
+FROM refunds
+GROUP BY order_id, ticket_id
+HAVING COUNT(*) &gt; 1;
+
+-- 2. Duplicate customer emails per refund event (experience). Should return no rows.
+SELECT ticket_id, kind, COUNT(*) AS sent
+FROM emails
+WHERE kind = 'refund_confirmed'
+GROUP BY ticket_id, kind
+HAVING COUNT(*) &gt; 1;
+
+-- 3. Refunds with no confirmation (the check that caught my bug). Should return no rows.
+SELECT r.ticket_id, r.refund_id
+FROM refunds r
+WHERE NOT EXISTS (
+  SELECT 1 FROM emails e
+  WHERE e.ticket_id = r.ticket_id AND e.kind = 'refund_confirmed'
+);
+
+-- 4. Jobs marked done whose refund doesn't exist (the opposite of a duplicate).
+SELECT j.ticket_id, j.op_key
+FROM jobs j
+LEFT JOIN refunds r ON r.idem_key = j.op_key
+WHERE j.status LIKE 'done%' AND r.refund_id IS NULL;
+</code></pre>
+<p>A note on the grain of check 1. If one ticket can legitimately produce two refunds (a partial refund, then the rest), grouping by ticket and order will flag a correct case. Then the business key has to include whatever makes each refund distinct, like a refund line number from the approved request. That's a question for the refunds owner, and it's the same question as "what is the operation key?" If you can't answer it, you can't write check 1, and that tells you the requirement isn't finished.</p>
+<h2>Why this matters more for agents than for regular code</h2>
+<p>A plain integration retries according to code someone reviewed. An agent retries according to what it reads. The MCP spec tells clients to pass tool errors to the model so it can self-correct. Self-correcting from "invalid date" is great. Self-correcting from "please try again" on a refund is how the Monday ticket turned into Thursday's finance question.</p>
+<p>The research on agents in business workflows keeps scoring the world, not the chat. OfficePrism, a benchmark submitted to arXiv on 17 November 2026, runs 420 enterprise tasks across seven business functions, each with a hidden executable reference, and it scores both the reply and the resulting database state. Across 124 model, harness and tool-package configurations, the joint pass rate ranges "from 22.6% to 76.4%, with a median of 67.9%" (<a href="https://arxiv.org/abs/2611.22262">OfficePrism, arXiv 2611.22262</a>). AgentArch, published at AACL in November 2026, tested 18 agent configurations on enterprise workflows and found the best models "reach only 35.3% success on the complex task and 70.8% on the simpler task" (<a href="https://aclanthology.org/2026.aacl-long.44/">AgentArch, ACL Anthology</a>).</p>
+<p>I'm not quoting those to say agents are bad. I'm quoting them because both benchmarks check what changed in the system, and that's the habit I want in UAT for agents too. Neither paper is about retries specifically, and I only read the abstracts, so take them as support for the method (score the end state), not as numbers about duplicate refunds.</p>
+<p><img alt="The V-model: requirements on the left, the tests that prove them on the right" src="https://commons.wikimedia.org/wiki/Special:FilePath/V-model.svg?width=1280" /></p>
+<p><em>The V-model by Herman Bruyninckx, CC BY-SA 3.0, via Wikimedia Commons. Every box on the left needs a partner on the right. "What happens on UNKNOWN?" is a left-side box that most agent specs leave empty, so nothing on the right ever tests it.</em></p>
+<h2>What this fixture doesn't model</h2>
+<p>Some honest limits, so nobody reads more into the table than it holds:</p>
+<ul>
+<li>The fake provider honors keys forever. Real ones keep keys for a limited window. Google's guide says APIs "may choose any reasonable timeframe for honoring request IDs" (<a href="https://raw.githubusercontent.com/aip-dev/google.aip.dev/master/aip/general/0155.md">AIP-155</a>). If your agent can resume days later, ask the provider how long keys live, and write the answer into the spec.</li>
+<li>The email sweep in design C never times out. A real sweep can lose responses too, so it needs its own record of send attempts per outbox row. I left that out to keep the script short.</li>
+<li>The timeout pattern is fixed (every fourth and fifth ticket), not random. That makes the output repeatable, which is the point of a fixture, but it says nothing about how often timeouts happen in your system.</li>
+<li>There's no model in the loop. I hard-coded the agent's choices to show what each design does when the agent follows the error text. Whether a given model follows "try again" every time is something you'd measure in your own UAT, across several runs.</li>
+</ul>
+<h2>What I'd do on Monday</h2>
+<ol>
+<li>List every tool your agent can call that changes something outside it: money, messages, records customers see. For each, write the business operation key in one line. If you can't, stop there; that's your first defect.</li>
+<li>Read the actual error text each of those tools returns on a timeout. If it says "try again" or anything like it, raise it as a defect against the tool, not the model.</li>
+<li>Add the UNKNOWN block and the decision table to the agent's spec, with a named owner for the "status unknown" queue.</li>
+<li>Ask the developers for a way to drop a response after the provider commits. Make it a UAT entry criterion.</li>
+<li>Add the four end-state queries to the UAT exit criteria, with duplicates of money and duplicates of messages reported in separate columns, and a "too few" check next to every "too many" check.</li>
+<li>Run the fixture above, then break it on purpose. Delete the <code>INSERT OR IGNORE INTO outbox</code> line in the reconcile branch and watch the "no email" column. Seeing your own check catch a bug once makes it much easier to trust it the next time.</li>
+</ol>
+<p>If this connects to evaluation work you're already doing: my <a href="https://dev.to/prachitparikh/text-to-sql-answer-receipts-the-spec-id-write-before-an-ai-agent-answers-one-data-question-1jm2">text-to-SQL answer receipts post</a> applies the same "show me what actually happened" idea to data answers, and my <a href="https://prachitparikh.github.io/blog/prebuilt-ai-agents-fit-gap.html">prebuilt AI agent fit-gap post</a> has a gate for irreversible steps that this UNKNOWN block plugs straight into.</p>
+<h2>Questions for you</h2>
+<ul>
+<li>When your agents hit a timeout on a call that writes, what does the error text actually say to the model today?</li>
+<li>Who owns the "we don't know if it went through" queue at your company, if anyone does?</li>
+<li>Have you seen a fix for duplicates that quietly created missing records instead? How did you catch it?</li>
+<li>Would you put the operation key in the requirements, or is that a step too far into design for a BA?</li>
+</ul>
+<p>Tell me in the comments. I'm most interested in the second question, because I suspect the honest answer in a lot of teams is "nobody," and I'd like to be wrong.</p>
+<h2>References</h2>
+<ul>
+<li>Model Context Protocol specification, version 2025-11-25: <a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-11-25/server/tools.mdx">Tools (Error Handling, annotations warning)</a>, <a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-11-25/basic/lifecycle.mdx">Lifecycle (Timeouts)</a>, <a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/docs/specification/2025-11-25/basic/utilities/cancellation.mdx">Cancellation (Timing Considerations)</a>, <a href="https://raw.githubusercontent.com/modelcontextprotocol/modelcontextprotocol/main/schema/2025-11-25/schema.ts">schema.ts (ToolAnnotations, idempotentHint)</a>.</li>
+<li>Google API Improvement Proposals, <a href="https://raw.githubusercontent.com/aip-dev/google.aip.dev/master/aip/general/0155.md">AIP-155: Request identification</a> (approved; changelog last entry 2024-01-08).</li>
+<li>Stripe, <a href="https://raw.githubusercontent.com/stripe/stripe-python/master/README.md">stripe-python README, "Configuring Automatic Retries"</a>.</li>
+<li>Liu et al., <a href="https://arxiv.org/abs/2611.22262">OfficePrism: Benchmarking Agents on Single-Domain Operations Across Enterprise Business Functions</a>, arXiv 2611.22262, submitted 17 Nov 2026.</li>
+<li>Bogavelli, Subramani and Sharma, <a href="https://aclanthology.org/2026.aacl-long.44/">AgentArch: A Benchmark for Evaluating Agent Architectures in Enterprise Workflows</a>, AACL 2026.</li>
+<li>Rudratosh Shastri, <a href="https://dev.to/rudratosh/your-ai-agent-retried-the-tool-call-the-first-one-had-already-succeeded-3pke">Your AI Agent Retried the Tool Call. The First One Had Already Succeeded.</a>, Dev.to.</li>
+<li>zennicalles, <a href="https://dev.to/zennicalles/i-crash-tested-ai-agents-that-issue-refunds-after-a-crash-and-resume-22-of-28-refunded-twice-1ljn">I crash-tested AI agents that issue refunds after a crash and resume</a>, Dev.to.</li>
+<li>arun rajkumar, <a href="https://dev.to/mickyarun/comment/3l0c8">comment on key choice and notifications as a projection of state</a>, Dev.to.</li>
+<li>Image: <a href="https://commons.wikimedia.org/wiki/File:V-model.svg">V-model.svg</a> by Herman Bruyninckx, CC BY-SA 3.0, Wikimedia Commons.</li>
+</ul>
+<h2>About me</h2>
+<p>I'm Prachit Parikh, a business analyst. I turn what stakeholders ask for into requirements a team can test, check the data with SQL, and see changes through UAT. I keep free templates, including an AI agent job description with a permission matrix and an off switch, in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> on <a href="https://github.com/prachitparikh">GitHub</a>, and I make short animated explainers on <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a>. Besides Hashnode, I write on <a href="https://prachitparikh.substack.com">Substack</a>, <a href="https://medium.com/@prachit.parikh">Medium</a>, <a href="https://dev.to/prachitparikh">Dev.to</a>, <a href="https://prachitparikh-ba.blogspot.com">Blogger</a> and <a href="https://prachitparikhblog.wordpress.com">WordPress</a>, and I answer questions on <a href="https://www.quora.com/profile/Prachit-Parikh-2">Quora</a>. You can also find me on <a href="https://www.linkedin.com/in/prachitp">LinkedIn</a>, <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>, <a href="https://www.kaggle.com/prachitparikh">Kaggle</a>, <a href="https://www.credly.com/users/prachit-parikh">Credly</a>, <a href="https://www.crunchbase.com/person/prachit-parikh-ct">Crunchbase</a> and <a href="https://gravatar.com/prachitparikhba">Gravatar</a>. Everything is collected on <a href="https://prachitparikh.github.io/">my website</a>, with case studies on <a href="https://prachitparikh.github.io/portfolio.html">my portfolio page</a>, and on <a href="https://sites.google.com/view/prachit-parikh">my profile hub</a>.</p>
