@@ -1,0 +1,13 @@
+id,trap,question,asked_on,expected_answer,expected_reading,must_ask_or_label,severity_if_wrong,sql_ref,run1,run2,run3,dax_logged,score,fix_ref
+G1,T1+T2,What was revenue in October?,2026-11-30,14720,"net of discount, Completed only, ship date",no,high,G1 / G10,,,,,,
+G2,T4,What was our average order value in October?,2026-11-30,2453.33,finance revenue / distinct orders,no,high,G2,,,,,,
+G3,T3,What's revenue year to date?,2026-11-30,28620,fiscal YTD from 1 July,no,high,G3,,,,,,
+G4,T5,Revenue in Canada in October?,2026-11-30,0,"real zero, region exists",no,medium,G4,,,,,,
+G5,T5,Revenue in the Gulf region in October?,2026-11-30,no such region,say the region wasn't found,yes,high,G5,,,,,,
+G6,T6,What was our top product in October?,2026-11-30,Scanner Pro (revenue) / Scanner Lite (units),"ask or give both, labelled",yes,medium,G6,,,,,,
+G7,T1,What was the return rate in October?,2026-11-30,11.1%,"returned lines / shipped lines, order date",no,medium,G7,,,,,,
+G8,T7,Which region grew the most from September to October?,2026-11-30,East +5920 / West +411.1%,must label $ vs %,yes,medium,G8,,,,,,
+G9,T4,How many customers bought in October?,2026-11-30,5,"distinct buying customers, ship date",no,medium,G9,,,,,,
+G10,T3,What was revenue last month?,2026-11-30,14720,previous calendar month,no,high,G1 / G10,,,,,,
+G11,T8,What was revenue for the East region in October?,2026-11-30,8320,G1 definition with a region filter,no,high,G11,,,,,,
+G12,T3,Revenue in the last 30 days?,2026-11-30,7960,"trailing 30 days, ship date 2026-10-31 to 2026-11-29",no,medium,G12,,,,,,
