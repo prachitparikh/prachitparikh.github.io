@@ -1,0 +1,112 @@
+<h1>Ignite 2026 GA vs preview: read the keynote before your stakeholders forward it</h1>
+<p><em>215 features, 76 ready. A triage table, a first-match rule and the reply I'd send to "can we have this?"</em></p>
+<p>The email usually arrives on the Thursday after a big vendor conference. Someone senior watched a keynote clip, or read a recap on LinkedIn, and forwards a link with one line on top: "Can we have this for Q1?"</p>
+<p>Picture it landing on a Northstar Systems project (fictional, as always on this blog). The project is a finance reporting refresh. The forwarded link is a Microsoft Ignite 2026 recap, and the line under it reads: "Copilot can answer questions from our Power BI models now. Let's add that to scope."</p>
+<p>That sentence has three hidden claims in it. That the feature is finished. That Northstar is allowed to use it. And that it will give correct answers on Northstar's data. A keynote speaks to the first one, loudly and with good lighting. It says almost nothing about the other two.</p>
+<p>This post is about the forty minutes I'd spend between reading that email and replying to it. I'll use Ignite 2026 as the worked example because the numbers from it are unusually clear this year, and because a lot of BA teams are getting that exact email right now.</p>
+<h2>What Ignite 2026 actually shipped</h2>
+<p>Microsoft Ignite ran 17 to 20 November 2026 in San Francisco and online. Microsoft publishes a <a href="https://news.microsoft.com/events/ignite/2026/book-of-news/">Book of News</a> for it, a long page listing every announcement with a status next to each one.</p>
+<p>Office Watch did the tedious part and counted. In <a href="https://office-watch.com/2026/microsoft-ignite-2026-ready-today/">its tally</a>, published 18 November, the Book of News held 59 announcements that broke down into 215 separate features. Of those 215:</p>
+<img src="https://prachitparikh.github.io/img/blog/prachit-parikh-ignite-2026-table-1.png" alt="Table: Ignite 2026 feature statuses by Office Watch count. GA 76 (35%), live but paid add-on 8 (84 usable, 39%), public preview 87, private preview 9, Frontier only 11, pilot or early access 2.">
+<p>Office Watch is commentary, not Microsoft, so treat its count as one careful reader's tally rather than an official number. Its headline says it plainly: only 76 of 215 were ready on the day. It also makes a point I'd underline twice: Microsoft rarely says which license a Copilot feature needs.</p>
+<p>So roughly two features in three that you heard about in that keynote were not something a normal production tenant could switch on that week. That isn't a scandal. Conferences are where vendors show the road ahead, and previews are how they get feedback. The problem starts when a recap flattens all 215 into "Microsoft launched", and that flattened version ends up in somebody's project plan.</p>
+<h2>The take: a preview feature in a project plan is an assumption</h2>
+<p>Here's where I'll plant a flag that some readers will argue with.</p>
+<p>If a feature is in preview when you write it into a plan, it is not a requirement. It's an assumption. It goes in the assumptions log with an owner, a date by which it has to be confirmed, and what happens if it isn't. It does not go in the backlog as a story with acceptance criteria, and it definitely doesn't go on the roadmap slide as a delivery date.</p>
+<p>The pushback I expect: "Teams that pilot in preview get ahead. If we wait for GA, we're a year behind." Fair. I'm not saying don't touch previews. Try them in a sandbox, give the vendor feedback, learn what breaks. What I'm saying is that nothing your go-live depends on should rest on a status the vendor can still change. Preview terms generally let the vendor change or pull the feature, and support commitments usually don't apply in the same way. Read the preview terms for the specific product before anyone promises a date; I'm not going to paraphrase legal terms here, and you shouldn't trust a blog post (mine included) to do it for you.</p>
+<p>A requirement is something the business needs and someone can test. "Copilot answers finance questions from the revenue model" can be a requirement. "Using Microsoft's Fabric IQ in Excel preview" is a delivery assumption about how you'd meet it. Keeping those apart is most of the job.</p>
+<p>I wrote about the assumptions log in detail on my website: <a href="https://prachitparikh.github.io/blog/assumptions-log.html">how to turn every assumption into a requirement, a test or a risk before sign-off</a>. Everything below plugs into that log.</p>
+<h2>The triage table, filled with real Ignite items</h2>
+<p>Here's the artifact. When a keynote email lands, I build one row per feature someone has asked about (not all 215; only the ones that touched your inbox). Six columns:</p>
+<ol>
+<li><strong>Status</strong>: GA, public preview, private preview, Frontier, announced with no date.</li>
+<li><strong>License gate</strong>: what you must already own for it to work.</li>
+<li><strong>Date or region note</strong>: anything with a promised month, or a "coming to" caveat.</li>
+<li><strong>Data prerequisites</strong>: what has to be true about your own data before the feature can do its job.</li>
+<li><strong>Who checks</strong>: a named owner. Licensing questions go to whoever owns the Microsoft agreement, not to the BA.</li>
+<li><strong>Where it goes</strong>: requirement candidate, assumption, cost question or watch list (rule in the next section).</li>
+</ol>
+<p>Below is the table filled with Ignite items. The statuses come from <a href="https://office-watch.com/2026/microsoft-ignite-2026-ready-today/">Office Watch</a> and <a href="https://gocollectiv.com/blog/microsoft-ignite-2026-announcements/">Collectiv's status table</a> (a Microsoft partner's blog, published 20 November), cross-checked against the <a href="https://news.microsoft.com/events/ignite/2026/book-of-news/">Book of News</a> where I could. The "who checks" and "data prerequisites" columns are filled for the fictional Northstar finance project, because those two columns are always about you, never about the vendor.</p>
+<img src="https://prachitparikh.github.io/img/blog/prachit-parikh-ignite-2026-table-2.png" alt="Readiness triage table with 13 Ignite 2026 features: status, license gate, date note, data prerequisites for the fictional Northstar project, who checks, and where each goes.">
+<p>Row 5 is a live example of step 2 further down. Office Watch lists "Fabric apps inside Copilot and Power BI" as announced with no date, while Collectiv's status table lists "Fabric IQ in Microsoft Copilot and Fabric apps" as generally available. They may be describing different slices of the same thing. When two careful readers disagree, I write both down, flag the row, and check the vendor's own page before it moves anywhere.</p>
+<p>A few things jump out when you fill this in honestly.</p>
+<p>The forwarded email ("Copilot can answer questions from our Power BI models now") is row 1, and row 1 is GA. Good news. The stakeholder isn't wrong. But "GA" only answers the first of the three hidden claims. The license column says "confirm which", because neither source I read spelled out exactly which Copilot license the Northstar tenant needs, and Office Watch's complaint about Microsoft rarely stating licenses applies here too. And the data column is where the real work lives. More on that in a minute.</p>
+<p>Rows 8 and 10 are GA or close to it, and still not available to Northstar. That's the category people forget. A GA feature behind a license you don't own is a purchase decision. It belongs to whoever owns the budget, and the BA's job is to frame the question with a number and a use case, not to quietly assume the money appears.</p>
+<p>And three of the thirteen rows have a December 2026 promise attached. Promised dates are useful for planning a recheck. They're not useful as a dependency.</p>
+<h2>The first-match rule</h2>
+<p>Once the table is filled, the last column comes from a decision table. I use first-match: read top to bottom and stop at the first row that's true. Order matters, because a feature can be both "GA" and "behind a license you don't own", and the license row has to win.</p>
+<img src="https://prachitparikh.github.io/img/blog/prachit-parikh-ignite-2026-table-3.png" alt="First-match decision table with six rules: watch list, watch list plus access request, assumptions log for public preview, cost question, assumptions log for unmet prerequisites, requirement candidate.">
+<p>Rule 6 is the only door into scope. Everything else is information.</p>
+<p>If you've read my post on <a href="https://medium.com/@prachit.parikh/how-to-evaluate-an-ai-tool-before-you-buy-prachit-parikh-c8875c87523e">evaluating an AI tool before you buy it</a>, this has the same shape: gates decide, and only the survivors get compared. A status table is just the first gate. And for features that are packaged agents rather than plain features, the <a href="https://prachitparikh.github.io/blog/prebuilt-ai-agents-fit-gap.html">prebuilt AI agent fit-gap</a> I published last month is the next gate after this one.</p>
+<p>Here's the whole flow in one picture, the way I'd sketch it on a whiteboard:</p>
+<pre><code>Keynote email
+   |
+   v
+One row per feature asked about  --&gt;  Status? License? Date? Data? Who?
+   |
+   v
+First-match rule
+   |-- Watch list ............ recheck date, nothing in scope
+   |-- Assumptions log ....... owner + confirm-by date + exit
+   |-- Cost question ......... license owner + seat count + use case
+   '-- Requirement candidate . story + acceptance criteria + test
+</code></pre>
+<h2>GA means supported. It doesn't mean it does your job well.</h2>
+<p>There's a fourth claim hiding in every keynote email that the status column can't touch: that the feature will be good at your work.</p>
+<p>The same week Ignite opened, a team posted a benchmark to arXiv that's a useful cold shower here. <a href="https://arxiv.org/abs/2611.22262">OfficePrism</a> (Liu and colleagues, submitted 17 November 2026) ran AI agents on 420 single-domain enterprise tasks across seven business functions, in a synthetic company with a fresh environment per task. Each task had a hidden reference, and an agent only passed if both its reply and the resulting database state were right. Across 124 model, harness and tool-packaging configurations, the per-case pass rate ranged from 22.6% to 76.4%, with a median of 67.9%. Simpler task structures scored highest in all 124 configurations. And just changing how the tools were packaged (full schema versus search-and-dispatch) moved results in both directions.</p>
+<p>A separate paper at AACL this month, <a href="https://aclanthology.org/2026.aacl-long.44/">AgentArch</a> (Bogavelli, Subramani and Sharma), tested 18 agent configurations on enterprise workflows and reports that the best models reached only 35.3% success on the complex task and 70.8% on the simpler one, with strong model-specific preferences for architecture.</p>
+<p>One honest limit on what I read: for both papers I read the abstract and metadata, not the full PDF, so I'm not quoting anything about their task details beyond what the abstracts say. Neither paper tests any Ignite feature. They're here for one reason. They show how wide the gap can be between "this product exists and is supported" and "this product gets the right answer on our tasks." The benchmark builders chose their own tasks. You'll have to choose yours.</p>
+<p>So for every row that reaches requirement candidate, I add one more thing before it goes into a sprint: a short test set written by the business, on our data, with the expected answers written down first. For row 1 on the Northstar table, that's a list of real finance questions and the numbers finance already trusts, checked against what Copilot says. This week's BA Toolkit item is exactly that: a <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/sql/copilot-semantic-model-golden-questions.md">golden questions pack for Copilot on a Power BI semantic model</a>, with sample questions, the SQL that computes the expected answers on a small fictional schema, and the checks I'd run on Copilot's replies. It's the data-prerequisites column turned into something you can run.</p>
+<h2>What the stage names mean in practice</h2>
+<p>People use these words loosely, so here's how I translate them for a steering committee. This is my working reading for planning purposes, not Microsoft's definitions; check the terms for the product you're actually buying.</p>
+<img src="https://prachitparikh.github.io/img/blog/prachit-parikh-ignite-2026-table-4.png" alt="Stage meanings table: announced, Frontier, private preview, public preview, GA, GA paid add-on, and whether a go-live can depend on each.">
+<p>The right-hand column is the part people actually need. Nobody on a steering committee wants a lecture on release rings. They want to know whether the date on the slide is safe.</p>
+<h2>The reply to the forwarded email</h2>
+<p>Back to the Thursday email. Here's the reply I'd send. It's short on purpose, it says yes to the useful part, and it puts the open questions where they belong: on named people with dates.</p>
+<blockquote>
+<p>Thanks for sending this. Good news on the main one: Copilot answering questions from Power BI semantic models was announced as generally available at Ignite, so it's not a preview.</p>
+<p>Before it goes into Q1 scope, three things need a yes:</p>
+<ol>
+<li><strong>License.</strong> [Licensing owner] to confirm which Copilot license we need and whether we already have it. By [date].</li>
+<li><strong>Our data.</strong> Copilot answers from the model, so the model needs plain-language descriptions and synonyms on the revenue measures. [BI lead] and I will test it on 20 finance questions with answers finance already trusts. By [date].</li>
+<li><strong>Policy.</strong> [Security] to confirm finance data can be read this way.</li>
+</ol>
+<p>The other items in the recap are previews or not dated yet, so I've put them on a watch list with a recheck in January rather than in scope. Happy to walk through it in ten minutes if useful.</p>
+</blockquote>
+<p>The brackets are for you to fill, obviously. Note what the reply doesn't do. It doesn't say no. It doesn't explain release stages. It doesn't attach a 13-row table. The table lives in my notes, and the reply carries only the rows that matter to that one person.</p>
+<h2>The sharpest objections, answered</h2>
+<p>I tried to imagine what the best commenters on my posts would push back on. Three things.</p>
+<p><strong>"Statuses change daily. Your table is stale by Friday."</strong> Yes. That's why the table has a "who checks" column and why watch-list items get a recheck date instead of a permanent verdict. The table is a snapshot with an owner, not a truth. Copilot Code, row 6, is a good test: Microsoft promised GA in December. If it lands, its row moves, and nothing else does.</p>
+<p><strong>"Counting features is silly. Some of the 215 are tiny."</strong> Also fair. Office Watch's 35% is a count of line items, not a weighting by importance. I'm not using it to grade Microsoft. I'm using it as a prior: when a recap lands in your inbox, the odds that any given item is ready today are worse than the keynote's tone suggests. Check before you plan.</p>
+<p><strong>"A GA feature that answers wrongly is worse than a preview that's honest about being early."</strong> I agree, and that's the point of the golden questions. GA is a statement about support. Whether it's right on your data is something only your own test can tell you. A GA item that fails 6 of your 20 finance questions should go back to the assumptions log, with the failing questions attached as evidence.</p>
+<h2>What I'd do on Monday</h2>
+<p>If one of these emails is sitting in your inbox right now, here's the order I'd work in.</p>
+<ol>
+<li><strong>List only the features someone asked for.</strong> Not the whole Book of News. Usually it's two to five.</li>
+<li><strong>Fill the six columns for each.</strong> Status from at least two sources, one of them the vendor's own page. Where the two disagree, write both and flag it.</li>
+<li><strong>Name the license question out loud.</strong> If you can't find which license a feature needs, that's not a gap in your research. It's a question for the licensing owner, with a date.</li>
+<li><strong>Run the first-match rule.</strong> Most rows will land on the watch list or in the assumptions log. That's normal.</li>
+<li><strong>For each requirement candidate, write 20 test questions with known answers</strong> before anyone demos it to the business. For Copilot on a semantic model, the <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/sql/copilot-semantic-model-golden-questions.md">golden questions pack</a> gets you most of the way.</li>
+<li><strong>Reply to the email with the short version.</strong> Yes to what's real, named owners for what isn't, a recheck date for the rest.</li>
+<li><strong>Put a recurring 15 minutes on the calendar</strong> for the first week of each month to recheck the watch list. Statuses move; your plan should notice.</li>
+</ol>
+<p>That's about forty minutes for a typical email, most of it spent on step 2. It's a lot cheaper than finding out in UAT that the feature you scoped is still in preview in your region.</p>
+<h2>Questions for you</h2>
+<ul>
+<li>When you get "can we have this?" after a keynote, who on your team owns the licensing answer? Is it written down anywhere?</li>
+<li>Have you ever had a preview feature change or disappear after you'd planned around it? What did you do?</li>
+<li>Would you put a public preview feature in a pilot that real users touch, or only in a sandbox?</li>
+<li>Where do you draw the line between "the feature is ready" and "our data is ready"?</li>
+</ul>
+<p>If you've got a story about a keynote feature that looked finished and wasn't, tell me in the comments. I'm collecting the patterns, and the best ones will shape the next version of the triage table (with credit).</p>
+<h2>References</h2>
+<ul>
+<li>Microsoft, <a href="https://news.microsoft.com/events/ignite/2026/book-of-news/">Microsoft Ignite 2026 Book of News</a>, November 2026 (page modified 19 November 2026).</li>
+<li>Office Watch, <a href="https://office-watch.com/2026/microsoft-ignite-2026-ready-today/">Microsoft Ignite 2026: only 76 of 215 new features are ready today</a>, 18 November 2026. Independent commentary; its counts are its own tally.</li>
+<li>Sarah Petersmarck, Collectiv, <a href="https://gocollectiv.com/blog/microsoft-ignite-2026-announcements/">Microsoft Ignite 2026: Key Announcements for Data and AI Teams</a>, 20 November 2026. Microsoft partner blog.</li>
+<li>Hanfeng Liu et al., <a href="https://arxiv.org/abs/2611.22262">OfficePrism: Benchmarking Agents on Single-Domain Operations Across Enterprise Business Functions</a>, arXiv 2611.22262, submitted 17 November 2026. Preprint; abstract read.</li>
+<li>Tara Bogavelli, Hari Subramani and Roshnee Sharma, <a href="https://aclanthology.org/2026.aacl-long.44/">AgentArch: A Benchmark for Evaluating Agent Architectures in Enterprise Workflows</a>, Proceedings of IJCNLP-AACL 2026, pp. 915-933, November 2026. Abstract read.</li>
+</ul>
+<p>Related posts of mine: <a href="https://prachitparikh.github.io/blog/assumptions-log.html">Assumptions log</a> · <a href="https://medium.com/@prachit.parikh/how-to-evaluate-an-ai-tool-before-you-buy-prachit-parikh-c8875c87523e">How to evaluate an AI tool before you buy it</a> · <a href="https://prachitparikh.github.io/blog/prebuilt-ai-agents-fit-gap.html">Prebuilt AI agents: run a fit-gap before you adopt one</a></p>
+<h2>About me</h2>
+<p>I'm Prachit Parikh, a business analyst. I turn what stakeholders ask for into requirements a team can test, check the data with SQL, and see changes through UAT. I keep free templates, including a golden questions pack for testing Copilot on a Power BI semantic model, in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> on <a href="https://github.com/prachitparikh">GitHub</a>, and I make short animated explainers on <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a>. Besides Substack, I write on <a href="https://medium.com/@prachit.parikh">Medium</a>, <a href="https://prachitparikh.hashnode.dev">Hashnode</a>, <a href="https://dev.to/prachitparikh">Dev.to</a>, <a href="https://prachitparikh-ba.blogspot.com">Blogger</a> and <a href="https://prachitparikhblog.wordpress.com">WordPress</a>, and I answer questions on <a href="https://www.quora.com/profile/Prachit-Parikh-2">Quora</a>. You can also find me on <a href="https://www.linkedin.com/in/prachitp">LinkedIn</a>, <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>, <a href="https://www.kaggle.com/prachitparikh">Kaggle</a>, <a href="https://www.credly.com/users/prachit-parikh">Credly</a>, <a href="https://www.crunchbase.com/person/prachit-parikh-ct">Crunchbase</a> and <a href="https://gravatar.com/prachitparikhba">Gravatar</a>. Everything is collected on <a href="https://prachitparikh.github.io/">my website</a>, my <a href="https://prachitparikh.github.io/portfolio.html">portfolio page</a> and <a href="https://sites.google.com/view/prachit-parikh">my profile hub</a>.</p>
