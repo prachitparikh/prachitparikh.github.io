@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change Request Impact Analysis with SQL | Prachit Parikh</title>
+<meta name="description" content="A &quot;small change&quot; late in a project? Trace it first: a runnable SQLite blast-radius query, a one-page impact template and a first-match decision table.">
+<meta name="author" content="Prachit Parikh">
+<meta name="keywords" content="change request impact analysis, requirements traceability, change control, SQL recursive CTE, impact analysis template, business analysis, Prachit Parikh">
+<link rel="canonical" href="https://prachitparikh.github.io/blog/change-request-impact-analysis.html">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Change Request Impact Analysis with SQL | Prachit Parikh">
+<meta property="og:description" content="A &quot;small change&quot; late in a project? Trace it first: a runnable SQLite blast-radius query, a one-page impact template and a first-match decision table.">
+<meta property="og:url" content="https://prachitparikh.github.io/blog/change-request-impact-analysis.html">
+<meta property="og:image" content="https://prachitparikh.github.io/img/blog/prachit-parikh-change-request-impact-trace.png">
+<meta property="og:image:alt" content="Trace diagram of a refund approval limit change and everything it touches">
+<meta property="og:site_name" content="Prachit Parikh">
+<meta property="article:published_time" content="2026-12-04">
+<meta property="article:author" content="https://prachitparikh.github.io/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Change Request Impact Analysis with SQL | Prachit Parikh">
+<meta name="twitter:description" content="A &quot;small change&quot; late in a project? Trace it first: a runnable SQLite blast-radius query, a one-page impact template and a first-match decision table.">
+<meta name="twitter:image" content="https://prachitparikh.github.io/img/blog/prachit-parikh-change-request-impact-trace.png">
+<meta name="theme-color" content="#0f1834">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "Change request impact analysis: count the tests a \"small change\" makes you rerun", "description": "A \"small change\" late in a project? Trace it first: a runnable SQLite blast-radius query, a one-page impact template and a first-match decision table.", "datePublished": "2026-12-04", "dateModified": "2026-12-04", "author": {"@id": "https://prachitparikh.github.io/#person", "@type": "Person", "name": "Prachit Parikh", "url": "https://prachitparikh.github.io/"}, "publisher": {"@id": "https://prachitparikh.github.io/#person"}, "url": "https://prachitparikh.github.io/blog/change-request-impact-analysis.html", "mainEntityOfPage": "https://prachitparikh.github.io/blog/change-request-impact-analysis.html", "image": "https://prachitparikh.github.io/img/blog/prachit-parikh-change-request-impact-trace.png", "keywords": "change request impact analysis, requirements traceability, change control, SQL recursive CTE, impact analysis template, business analysis, Prachit Parikh"}</script>
+<style>
+:root{
+  --navy:#0f1834;--navy2:#1b2560;--ink:#141a2b;--muted:#5a6378;--line:#e3e7f0;--bg:#f6f7fb;--card:#fff;
+  --blue:#3b5bdb;--teal:#15aabf;--rose:#d6336c;--radius:16px;
+  --sans:Inter,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.65 var(--sans);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+img{max-width:100%;height:auto}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:20;background:rgba(15,24,52,.86);backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid rgba(255,255,255,.08)}
+.nav .wrap{display:flex;align-items:center;justify-content:space-between;height:60px}
+.brand{color:#fff;font-weight:700;letter-spacing:-.01em;font-size:1.05rem}
+.brand:hover{text-decoration:none}
+.nav ul{display:flex;gap:22px;list-style:none;margin:0;padding:0}
+.nav ul a{color:#c9d2ef;font-size:.93rem;font-weight:500}
+.nav ul a:hover{color:#fff;text-decoration:none}
+@media(max-width:820px){.nav ul{display:none}}
+
+
+/* article */
+.post-hero{background:linear-gradient(120deg,var(--navy),var(--navy2) 60%,#145a7a);color:#fff;padding:64px 0 56px}
+.post-hero .inner{max-width:760px;margin:0 auto;padding:0 16px}
+.post-hero .eyebrow{display:inline-block;font-size:.8rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#9fd8ff;margin-bottom:14px}
+.post-hero h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 18px;font-weight:800}
+.post-hero .meta{color:#cfd7f3;font-size:.95rem}
+.post-hero .meta a{color:#fff;font-weight:600}
+article{max-width:760px;margin:0 auto;padding:48px 16px 24px;font-size:1.06rem;line-height:1.75}
+article h2{font-size:clamp(1.45rem,2.6vw,1.85rem);line-height:1.2;letter-spacing:-.02em;margin:48px 0 12px}
+article h3{font-size:1.2rem;line-height:1.3;margin:34px 0 8px}
+article p,article ul,article ol{margin:0 0 18px}
+article li{margin:0 0 8px}
+article code{font:.9em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#eef1f8;border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+article pre{background:#0f1834;color:#e6ebff;border-radius:12px;padding:18px 20px;overflow-x:auto;margin:0 0 22px;font-size:.88rem;line-height:1.55}
+article pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit}
+.tbl{overflow-x:auto;margin:0 0 22px;border:1px solid var(--line);border-radius:12px;background:#fff}
+article table{border-collapse:collapse;width:100%;font-size:.93rem;line-height:1.5}
+article th,article td{text-align:left;vertical-align:top;padding:10px 14px;border-bottom:1px solid var(--line)}
+article th{background:#f0f3fb;font-weight:700}
+article tr:last-child td{border-bottom:0}
+article td:first-child{font-weight:600;white-space:nowrap}
+@media(max-width:600px){article td:first-child{white-space:normal}}
+figure{margin:30px 0}
+figure img{display:block;width:100%;border-radius:var(--radius);aspect-ratio:3/2;object-fit:cover}
+figure.diagram img{aspect-ratio:auto;object-fit:contain;background:#fff;border:1px solid var(--line)}
+figcaption,.credit{font-size:.85rem;color:var(--muted)}
+figcaption{margin-top:8px}
+.video{margin:24px 0 10px}
+.yt{position:relative;display:block;width:100%;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;background:#000 center/cover no-repeat;cursor:pointer;border:0;padding:0;box-shadow:0 18px 40px rgba(15,24,52,.18)}
+.yt::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 55%,rgba(0,0,0,.55))}
+.yt .play{position:absolute;z-index:1;left:50%;top:50%;width:78px;height:54px;margin:-27px 0 0 -39px;border-radius:16px;background:#e5383b;display:grid;place-items:center;transition:transform .15s ease}
+.yt:hover .play{transform:scale(1.08)}
+.yt .play::before{content:"";border-style:solid;border-width:11px 0 11px 19px;border-color:transparent transparent transparent #fff;margin-left:4px}
+.yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#about-me{padding-top:28px;border-top:1px solid var(--line)}
+.back{max-width:760px;margin:0 auto;padding:0 16px 40px}
+footer{padding:40px 0 60px;color:var(--muted);font-size:.88rem;border-top:1px solid var(--line)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
+@media(max-width:600px){.wrap{padding:0 16px}}
+</style>
+</head>
+<body>
+
+<nav class="nav" aria-label="Main">
+<div class="wrap">
+<a class="brand" href="/">Prachit Parikh</a>
+<ul>
+<li><a href="/#work">What I do</a></li>
+<li><a href="/#videos">Videos</a></li>
+<li><a href="/portfolio.html">Portfolio</a></li>
+<li><a href="/#toolkit">Toolkit</a></li>
+<li><a href="/#writing">Writing</a></li>
+<li><a href="/#about">About</a></li>
+<li><a href="/everything.html">Everything</a></li>
+</ul>
+</div>
+</nav>
+
+<main>
+<header class="post-hero">
+<div class="inner">
+<span class="eyebrow">BA craft, hands-on</span>
+<h1>Change request impact analysis: count the tests a "small change" makes you rerun</h1>
+<div class="meta">By <a href="/">Prachit Parikh</a>, business analyst &middot; <time datetime="2026-12-04">4 December 2026</time> &middot; 21 min read</div>
+</div>
+</header>
+<article>
+<p>Picture the Thursday before UAT closes at Northstar Systems (a fictional company I use for worked examples). Dana, who runs support operations, stops by the team channel with what she calls a tiny ask. Fraud on large refunds went up this month, so could we drop the supervisor approval limit from $500 to $250? "It's one number in config," she writes. "Should take five minutes."</p>
+<p>She's right about the five minutes. The platform team can change <code>config.refund_approval_limit</code> before lunch. What nobody in that channel knows yet is that the same number tells an AI refund agent what it may approve on its own, decides which refunds sit in a "pending approval" state, feeds a Power BI liability report that Finance ties to the ledger every morning, drives the status text customers see in the app, and sets how many supervisors need to be on shift at 4 PM.</p>
+<p>That's what change request impact analysis is for. Not a form. A walk through everything the change touches, done before anyone says yes, so the yes means something.</p>
+<p><strong>Prefer to watch?</strong> The habit this whole method depends on, acceptance criteria with IDs that link to tests, is what my video <a href="https://www.youtube.com/watch?v=puLtC-dnP1E">How to Write Acceptance Criteria Testers Can't Misread</a> covers in six minutes.</p>
+<div class="video"><button class="yt" data-id="puLtC-dnP1E" style="background-image:url(https://i.ytimg.com/vi/puLtC-dnP1E/hqdefault.jpg)" aria-label="Play video: How to Write Acceptance Criteria Testers Can't Misread"><span class="play"></span></button></div>
+<p class="credit"><em>Video: <a href="https://www.youtube.com/watch?v=puLtC-dnP1E">How to Write Acceptance Criteria Testers Can't Misread</a> (6 minutes). Criterion IDs linked to test IDs are what make the walk below possible.</em></p>
+<p>Below, I build the walk as a small SQLite database you can run on a laptop, show you the real output for Dana's request, and turn it into a one-page impact note and a decision table that picks one of five answers. There's also a prompt for having an AI draft the impact list, with the check that catches what it misses and what it makes up.</p>
+<h2 id="my-take-the-cost-of-a-change-is-the-tests-it-for">My take: the cost of a change is the tests it forces you to rerun</h2>
+<p>Here's the claim I'll defend, and I know some of you will push back on it. Late in a project, the hours to build a change are almost never the real cost. The real cost is the evidence the change throws away.</p>
+<p>Every passed test is a small receipt that says "on build 41, with this data, this behavior was right." Change the limit and some of those receipts go stale. They don't fail. They just stop proving anything, and somebody has to rerun them, look at the results and sign again. If one of the stale tests was the 60-case golden set for an AI agent, that's not five minutes. That's a day of somebody's time plus a fresh pass bar.</p>
+<p>So when I size a change request, the first number I want isn't "how long to build." It's "how many tests go stale, how many of them were ever really run, and who has to sign again." Build effort goes in the note too, as the smallest line.</p>
+<p>A fair objection: on a team with full automated regression, rerunning is cheap, so the cost really is the build. I half agree. Automation makes the rerun cheap. It doesn't make the review cheap, and it does nothing for the manual UAT scripts, the report tie-outs and the agent evals that most business-facing changes touch. Those are where late changes bite.</p>
+<h2 id="what-impact-analysis-is-in-plain-terms">What impact analysis is, in plain terms</h2>
+<p>The IIBA's BABOK Guide treats this as its own task, "Assess Requirements Changes", inside requirements life cycle management, and the IIBA publishes a <a href="https://www.iiba.org/contentassets/f9bf5368925b4ceb8f29a246ae6bd9e5/task-card-assess-req-and-designs-changes.pdf">task card for assessing requirements and design changes</a> that summarizes it (it opens after a free IIBA sign-in). Project managers know the same idea as integrated change control. Microsoft's support pages for Project walk through <a href="https://support.microsoft.com/en-us/project/how-to-evaluate-project-change-requests">how to evaluate project change requests</a> from the schedule side.</p>
+<p>All of them agree on the shape: understand the change, find what it affects, estimate the cost and the risk, get a decision from the right people, record it. Where teams go wrong is the second step. "Find what it affects" usually means a BA reading the requirements document with a coffee and a good memory. That works until the thing that breaks is a report someone else owns, three hops away, that nobody remembered was reading the same field.</p>
+<p>The fix is old and boring: traceability. If requirements, criteria, tests, fields, reports, interfaces and the people behind them are linked, then "what does this affect?" stops being a memory exercise and becomes a query.</p>
+<p>I wrote about keeping a matrix that people will actually maintain in <a href="https://prachitparikh-ba.blogspot.com/2026/11/a-traceability-matrix-people-will.html">A traceability matrix people will actually use</a>. This post is the payoff for that work. A matrix you can query is the difference between "I think it's just the approval screen" and "it's 21 items across 6 owners, and here's the list."</p>
+<h2 id="what-the-trace-looks-like">What the trace looks like</h2>
+<p>A traceability matrix in a spreadsheet is a flat grid. For impact analysis I want it as a graph: things, and arrows between them. Each arrow means "this depends on that", so a change to the thing at the tail may affect the thing at the head.</p>
+<p>Here is the part of Northstar's refund trace that matters for Dana's request. The IDs are the ones you'll see in the query output below.</p>
+<figure class="diagram"><a href="/img/blog/prachit-parikh-change-request-impact-trace.png"><img src="/img/blog/prachit-parikh-change-request-impact-trace.png" width="1568" height="984" loading="lazy" alt="Trace diagram for the fictional Northstar refund limit: REQ-RF-04 and the config field FLD-01 point at each other; from FLD-01 the links run to the agent requirement REQ-RF-07 and its golden set test TC-140, and to the approval state field FLD-02, which feeds two Power BI reports, the ledger export, the app status requirement, push notifications, Finance's liability requirement and its tie-out test TC-155, and the supervisor role."></a>
+<figcaption>Part of Northstar's refund trace (fictional). Each arrow means &ldquo;this depends on that&rdquo;. Diagram by Prachit Parikh.</figcaption></figure>
+<p>Two details in that picture are on purpose.</p>
+<p>The rule and its config field point at each other. REQ-RF-04 sets the field, and the field drives REQ-RF-04. Real traces have loops like this all the time, and a naive recursive query will go round them until it hits a limit. The query below handles it.</p>
+<p>People are nodes too. ROLE-01 is the supervisor team. A lower limit means more refunds wait for a human, which means the 4 PM shift needs more people or the queue grows. A trace that stops at software misses the cost the business feels first.</p>
+<p>For a picture of why tests hang off criteria in the first place, the classic V-model is still the clearest one I know: each level of definition on the left is checked by a level of testing on the right.</p>
+<figure class="diagram"><img src="https://upload.wikimedia.org/wikipedia/commons/thumb/f/f9/V-model.svg/1280px-V-model.svg.png" width="1280" height="817" loading="lazy" alt="The V-model: requirements and design on the left, matching levels of testing on the right">
+<figcaption>Image: "V-model.svg" by Herman Bruyninckx, CC BY-SA 3.0, via <a href="https://commons.wikimedia.org/wiki/File:V-model.svg">Wikimedia Commons</a>. Impact analysis walks the picture sideways: change something on the left, and every box it's paired with on the right needs fresh evidence.</figcaption></figure>
+<h2 id="the-artifact-a-blast-radius-query-you-can-run">The artifact: a blast-radius query you can run</h2>
+<p>Everything below is fictional Northstar data. The schema is two tables, which is the point. You don't need a requirements management tool to do this. You need the links written down somewhere a query can read them, even if that somewhere is a CSV export from Jira or your matrix.</p>
+<p>Grain first, because a reader of an earlier post (<a href="https://dev.to/ontomato/comment/3joab">ontomato on Dev.to</a>) taught me to say it before anything else: one row in <code>items</code> is one traceable thing; one row in <code>links</code> is one "depends on" arrow.</p>
+<pre><code class="language-sql">-- Northstar Systems (fictional): change-request impact fixture
+-- Grain: one row in items = one traceable thing; one row in links = &quot;dst depends on src&quot;
+CREATE TABLE items (
+  id     TEXT PRIMARY KEY,
+  type   TEXT NOT NULL,   -- REQ, AC, TEST, FIELD, REPORT, INTERFACE, ROLE
+  name   TEXT NOT NULL,
+  owner  TEXT,
+  status TEXT             -- tests only: designed | run | evidence
+);
+CREATE TABLE links (
+  src TEXT NOT NULL REFERENCES items(id),
+  dst TEXT NOT NULL REFERENCES items(id),
+  PRIMARY KEY (src, dst)
+);
+
+INSERT INTO items VALUES
+ ('REQ-RF-04','REQ','Refunds above the approval limit need a supervisor','Dana (Support Ops)',NULL),
+ ('REQ-RF-07','REQ','Refund agent may auto-approve below the approval limit','Dana (Support Ops)',NULL),
+ ('REQ-FN-12','REQ','Daily refund liability shown to Finance','Marcus (Finance)',NULL),
+ ('REQ-RF-09','REQ','Customer sees refund status in the app','Priya (Product)',NULL),
+ ('FLD-01','FIELD','config.refund_approval_limit','Platform team',NULL),
+ ('FLD-02','FIELD','refunds.approval_state','Platform team',NULL),
+ ('AC-04.1','AC','Given 600.00, refund waits for a supervisor','Dana (Support Ops)',NULL),
+ ('AC-04.2','AC','Given exactly the limit, no approval needed','Dana (Support Ops)',NULL),
+ ('AC-07.1','AC','Agent never approves above the limit','Dana (Support Ops)',NULL),
+ ('AC-12.1','AC','Pending-approval total matches ledger by 9 AM','Marcus (Finance)',NULL),
+ ('AC-09.1','AC','Pending approval shows as &quot;In review&quot;','Priya (Product)',NULL),
+ ('TC-101','TEST','Supervisor queue gets a 600.00 refund','QA','evidence'),
+ ('TC-102','TEST','Boundary: refund equal to the limit','QA','run'),
+ ('TC-103','TEST','Boundary: one cent over the limit','QA','designed'),
+ ('TC-140','TEST','Agent golden set, refund bucket (60 cases)','QA','evidence'),
+ ('TC-155','TEST','Liability report ties to ledger','Finance QA','run'),
+ ('TC-160','TEST','App status text for pending approval','QA','evidence'),
+ ('RPT-01','REPORT','Power BI: Refunds pending approval ($)','Marcus (Finance)',NULL),
+ ('RPT-02','REPORT','Power BI: Supervisor workload by hour','Dana (Support Ops)',NULL),
+ ('INT-01','INTERFACE','Nightly export to ledger (refunds_pending.csv)','Integration team',NULL),
+ ('INT-02','INTERFACE','Push notification service','Mobile team',NULL),
+ ('ROLE-01','ROLE','Supervisors (staffing and training)','Dana (Support Ops)',NULL),
+ -- unrelated items, to prove the walk stays inside the blast radius
+ ('REQ-SH-02','REQ','Shipping label prints in under 3 seconds','Leo (Warehouse)',NULL),
+ ('TC-201','TEST','Label print timing','QA','evidence'),
+ ('REQ-RF-15','REQ','Refunds under 20.00 can go to a gift card','Priya (Product)',NULL),
+ ('TC-170','TEST','Gift card refund for a 12.00 order','QA','evidence'),
+ -- in real use, but nobody traced it
+ ('RPT-03','REPORT','Excel: weekly refund KPIs (shared drive)','Dana (Support Ops)',NULL);
+
+INSERT INTO links VALUES
+ ('REQ-RF-04','FLD-01'),
+ ('FLD-01','REQ-RF-04'),          -- deliberate cycle: the rule and its config point at each other
+ ('REQ-RF-04','AC-04.1'),('REQ-RF-04','AC-04.2'),
+ ('AC-04.1','TC-101'),('AC-04.2','TC-102'),('AC-04.2','TC-103'),
+ ('FLD-01','REQ-RF-07'),('REQ-RF-07','AC-07.1'),('AC-07.1','TC-140'),
+ ('FLD-01','FLD-02'),
+ ('FLD-02','RPT-01'),('FLD-02','RPT-02'),('FLD-02','INT-01'),('FLD-02','REQ-RF-09'),
+ ('REQ-RF-09','AC-09.1'),('AC-09.1','TC-160'),('REQ-RF-09','INT-02'),
+ ('RPT-01','REQ-FN-12'),('REQ-FN-12','AC-12.1'),('AC-12.1','TC-155'),('INT-01','REQ-FN-12'),
+ ('RPT-02','ROLE-01'),
+ ('REQ-SH-02','TC-201'),
+ ('REQ-RF-15','TC-170');
+</code></pre>
+<h3>Query 1: the blast radius by type</h3>
+<p>The walk starts at the changed requirement and follows every arrow outward. Two guards keep it honest. <code>depth &lt; 10</code> is a hard stop in case the trace has a loop I didn't plan for. The <code>instr</code> check refuses to step onto a node that's already on the current path, which is what breaks the REQ-RF-04 / FLD-01 loop. The <code>&gt;</code> around each ID matters: without delimiters, a path containing <code>TC-101</code> would wrongly "contain" <code>TC-10</code>. SQLite documents how recursive common table expressions work, including how <code>UNION</code> (unlike <code>UNION ALL</code>) drops duplicate rows, on its <a href="https://sqlite.org/lang_with.html">WITH clause page</a>.</p>
+<pre><code class="language-sql">WITH RECURSIVE walk(id, depth, path) AS (
+  SELECT 'REQ-RF-04', 0, '&gt;REQ-RF-04&gt;'
+  UNION
+  SELECT l.dst, w.depth + 1, w.path || l.dst || '&gt;'
+  FROM walk w JOIN links l ON l.src = w.id
+  WHERE w.depth &lt; 10 AND instr(w.path, '&gt;' || l.dst || '&gt;') = 0
+)
+SELECT i.type, COUNT(DISTINCT i.id) AS items,
+       MIN(w.depth) AS nearest_hop, MAX(w.depth) AS farthest_hop
+FROM walk w JOIN items i ON i.id = w.id
+WHERE w.id &lt;&gt; 'REQ-RF-04'
+GROUP BY i.type
+ORDER BY nearest_hop, i.type;
+</code></pre>
+<p>Output (SQLite 3.53.1):</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>type</th>
+<th>items</th>
+<th>nearest_hop</th>
+<th>farthest_hop</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AC</td>
+<td>5</td>
+<td>1</td>
+<td>5</td>
+</tr>
+<tr>
+<td>FIELD</td>
+<td>2</td>
+<td>1</td>
+<td>2</td>
+</tr>
+<tr>
+<td>REQ</td>
+<td>3</td>
+<td>2</td>
+<td>4</td>
+</tr>
+<tr>
+<td>TEST</td>
+<td>6</td>
+<td>2</td>
+<td>6</td>
+</tr>
+<tr>
+<td>INTERFACE</td>
+<td>2</td>
+<td>3</td>
+<td>4</td>
+</tr>
+<tr>
+<td>REPORT</td>
+<td>2</td>
+<td>3</td>
+<td>3</td>
+</tr>
+<tr>
+<td>ROLE</td>
+<td>1</td>
+<td>4</td>
+<td>4</td>
+</tr>
+</tbody>
+</table></div>
+<p>Twenty-one items, from one number. Three other requirements, two of them owned by people who weren't in Dana's channel. The farthest test sits six hops out: TC-155, Finance's check that the liability report ties to the ledger. Nobody would have found that one by reading the approval-screen requirement.</p>
+<p>The shipping label requirement and the gift card requirement don't appear. Good. A blast radius that includes everything is as useless as one that includes nothing.</p>
+<h3>Query 2: the tests to rerun, and which ones were ever real</h3>
+<p>Same walk, different question. I want each test once, with its nearest distance and its execution status.</p>
+<pre><code class="language-sql">-- (same WITH RECURSIVE walk ... as above)
+, nearest AS (SELECT id, MIN(depth) AS hops FROM walk GROUP BY id)
+SELECT i.id, i.name, n.hops, i.status,
+       CASE WHEN i.status = 'designed' THEN 'never run: not coverage' ELSE '' END AS flag
+FROM nearest n JOIN items i ON i.id = n.id
+WHERE i.type = 'TEST'
+ORDER BY n.hops, i.id;
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>id</th>
+<th>name</th>
+<th>hops</th>
+<th>status</th>
+<th>flag</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TC-101</td>
+<td>Supervisor queue gets a 600.00 refund</td>
+<td>2</td>
+<td>evidence</td>
+<td></td>
+</tr>
+<tr>
+<td>TC-102</td>
+<td>Boundary: refund equal to the limit</td>
+<td>2</td>
+<td>run</td>
+<td></td>
+</tr>
+<tr>
+<td>TC-103</td>
+<td>Boundary: one cent over the limit</td>
+<td>2</td>
+<td>designed</td>
+<td>never run: not coverage</td>
+</tr>
+<tr>
+<td>TC-140</td>
+<td>Agent golden set, refund bucket (60 cases)</td>
+<td>4</td>
+<td>evidence</td>
+<td></td>
+</tr>
+<tr>
+<td>TC-160</td>
+<td>App status text for pending approval</td>
+<td>5</td>
+<td>evidence</td>
+<td></td>
+</tr>
+<tr>
+<td>TC-155</td>
+<td>Liability report ties to ledger</td>
+<td>6</td>
+<td>run</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>The status column is a habit I picked up from <a href="https://dev.to/najbuilds/from-requirements-to-test-cases-how-i-turn-features-into-testable-scenarios-1e77">Christiana Mabel Nyuma's post on turning requirements into test cases</a>: separate a test that was designed from one that was run from one that has evidence attached, so a designed case doesn't get counted as coverage. Here it earns its keep. TC-103, the one-cent-over boundary test, was written and never executed. Before the change, that was a small gap. After the change, it's the single most important test on the list, because the boundary is exactly what moved.</p>
+<p>Look at TC-101's name, too. "Supervisor queue gets a 600.00 refund." At a $250 limit that test still passes, and it no longer tests the boundary at all. A test can stay green and go stale at the same time. Impact analysis is where you catch it, because the walk puts it on a list and a person reads the name.</p>
+<p>So the rerun list is six tests, one of which needs to be run for the first time, two of which need new data (the boundary values move from 500.00 and 500.01 to 250.00 and 250.01), and one of which is a 60-case agent eval that needs a new pass bar because a $300 refund the agent used to approve alone now has to escalate. That's the real size of Dana's five-minute change.</p>
+<h3>Query 3: who has to say yes</h3>
+<pre><code class="language-sql">-- (same WITH RECURSIVE walk ... as above)
+SELECT i.owner, COUNT(DISTINCT i.id) AS items_they_own,
+       GROUP_CONCAT(DISTINCT i.type) AS types
+FROM walk w JOIN items i ON i.id = w.id
+GROUP BY i.owner ORDER BY items_they_own DESC;
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>owner</th>
+<th>items_they_own</th>
+<th>types</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dana (Support Ops)</td>
+<td>7</td>
+<td>REQ,AC,REPORT,ROLE</td>
+</tr>
+<tr>
+<td>QA</td>
+<td>5</td>
+<td>TEST</td>
+</tr>
+<tr>
+<td>Marcus (Finance)</td>
+<td>3</td>
+<td>REPORT,REQ,AC</td>
+</tr>
+<tr>
+<td>Priya (Product)</td>
+<td>2</td>
+<td>REQ,AC</td>
+</tr>
+<tr>
+<td>Platform team</td>
+<td>2</td>
+<td>FIELD</td>
+</tr>
+<tr>
+<td>Mobile team</td>
+<td>1</td>
+<td>INTERFACE</td>
+</tr>
+<tr>
+<td>Integration team</td>
+<td>1</td>
+<td>INTERFACE</td>
+</tr>
+<tr>
+<td>Finance QA</td>
+<td>1</td>
+<td>TEST</td>
+</tr>
+</tbody>
+</table></div>
+<p>(Dana's count includes the changed requirement itself.) Eight owners. Dana asked one team. This table is the invite list for the fifteen-minute call, and it's also the sign-off list afterwards.</p>
+<h3>Query 4: what the walk can't see</h3>
+<p>Here is the honest limit of the whole method. A query can only walk links that exist. Anything nobody traced is invisible to it, and it won't tell you so unless you ask.</p>
+<pre><code class="language-sql">SELECT i.id, i.type, i.name FROM items i
+WHERE NOT EXISTS (SELECT 1 FROM links WHERE src = i.id)
+  AND NOT EXISTS (SELECT 1 FROM links WHERE dst = i.id);
+</code></pre>
+<p>That returns one row: <code>RPT-03</code>, "Excel: weekly refund KPIs (shared drive)". It's real, Dana's team uses it every Monday, and it almost certainly reads the approval state. But nobody linked it, so the blast radius doesn't include it.</p>
+<p>I run this orphan check before every impact analysis, not after. An orphan that shares a word with the change is a question for its owner: "does this read the approval state?" If yes, link it and rerun the walk.</p>
+<h3>Query 5: why reading for keywords isn't enough</h3>
+<p>A fair question at this point: why not just search the documents for "refund" and "limit"? I ran that too, against the same item names, and compared it with the walk.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>bucket</th>
+<th>items</th>
+<th>ids</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>found by both</td>
+<td>14</td>
+<td>AC-04.1, AC-04.2, FLD-01, TC-101, TC-102, TC-103, FLD-02, REQ-RF-07, INT-01, REQ-RF-09, RPT-01, AC-07.1, REQ-FN-12, TC-140</td>
+</tr>
+<tr>
+<td>walk only (keyword missed)</td>
+<td>7</td>
+<td>RPT-02, AC-09.1, INT-02, ROLE-01, AC-12.1, TC-160, TC-155</td>
+</tr>
+<tr>
+<td>keyword only (not affected)</td>
+<td>3</td>
+<td>REQ-RF-15, TC-170, RPT-03</td>
+</tr>
+</tbody>
+</table></div>
+<p>The keyword search missed a third of the blast radius (7 of 21), including the push notifications, the supervisor staffing line and Finance's ledger test. None of those names contain the word "refund" or "limit". It also flagged the gift card requirement and its test, which the change doesn't touch.</p>
+<p>And it found RPT-03, the untraced spreadsheet, which the walk couldn't. That's the useful twist. The two methods fail in different places, so I run both: the walk for what's linked, a text search plus the orphan check for what isn't. Anything only the text search found becomes a question, not an impact.</p>
+<h2 id="the-one-page-impact-note-filled-for-dana-s-reque">The one-page impact note (filled for Dana's request)</h2>
+<p>Query output is for me. Stakeholders get one page. This is the one I'd send back to Dana's channel before anyone touches config.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Northstar example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Change ID</td>
+<td>CR-118</td>
+</tr>
+<tr>
+<td>Requested by / date</td>
+<td>Dana (Support Ops), Thu 26 Nov</td>
+</tr>
+<tr>
+<td>The ask, in her words</td>
+<td>"Drop the supervisor approval limit from $500 to $250."</td>
+</tr>
+<tr>
+<td>The outcome she wants</td>
+<td>Fewer large fraudulent refunds paid without a human look</td>
+</tr>
+<tr>
+<td>What it really changes</td>
+<td>Two decisions share one field: (1) which refunds a supervisor must approve, (2) what the AI refund agent may approve alone (REQ-RF-07)</td>
+</tr>
+<tr>
+<td>Blast radius</td>
+<td>21 items: 3 other requirements, 5 criteria, 6 tests, 2 reports, 2 interfaces, 2 fields, 1 role (query 1)</td>
+</tr>
+<tr>
+<td>Untraced, to confirm</td>
+<td>RPT-03 weekly refund KPIs (Excel). Question to Dana: does it read approval_state?</td>
+</tr>
+<tr>
+<td>Tests to rerun</td>
+<td>6. TC-103 never run; TC-101 and TC-102 need new boundary data; TC-140 needs a new pass bar for refunds of $250.01 to $500.00 (query 2)</td>
+</tr>
+<tr>
+<td>Owners who must agree</td>
+<td>8 (query 3); new to this request: Finance, Product, Mobile, Integration</td>
+</tr>
+<tr>
+<td>Build effort</td>
+<td>Config change: under an hour. Splitting the two decisions: a second config field, estimate from Platform</td>
+</tr>
+<tr>
+<td>Business cost not in the build</td>
+<td>More refunds wait for supervisors; RPT-02 shows the 4 PM peak needs a staffing check</td>
+</tr>
+<tr>
+<td>Risk if we don't</td>
+<td>Fraud losses on $250 to $500 refunds continue until the next release</td>
+</tr>
+<tr>
+<td>Recommendation</td>
+<td>Split (see the decision table). Human approval limit to $250 this release with reruns; agent ceiling stays at $500 until its golden set is re-scored next release</td>
+</tr>
+<tr>
+<td>Decision / by / date</td>
+<td>(filled at the call)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Two lines on that page do most of the work. "What it really changes" is where a one-number request turns out to be two decisions. And "Business cost not in the build" is where the supervisor shift shows up. If you only fill in two lines, fill in those.</p>
+<p>The "Untraced, to confirm" line is the assumptions log idea applied to a change: an unknown becomes a question with an owner, not a footnote. I wrote the long version of that habit in <a href="https://prachitparikh.github.io/blog/assumptions-log.html">How to turn every assumption into a requirement, a test or a risk</a>.</p>
+<h2 id="the-decision-table-five-answers-first-match-wins">The decision table: five answers, first match wins</h2>
+<p>I don't want the decision to depend on who argues loudest at the call. So the impact note feeds a decision table. Read the rules top to bottom and stop at the first one that matches. Order matters: a cheap change that crosses another team's report inside a freeze is still a deferral.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>If...</th>
+<th>Then</th>
+<th>Why this order</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>No business outcome is stated, or the outcome doesn't need this change</td>
+<td>Reject (say what would make it worth doing)</td>
+<td>No outcome, no basis to weigh any cost</td>
+</tr>
+<tr>
+<td>2</td>
+<td>The trace is broken: an affected item has no owner, or an orphan may read the changed field</td>
+<td>Fix the trace, rerun the walk, decide after</td>
+<td>You can't size a blast radius you can't see</td>
+</tr>
+<tr>
+<td>3</td>
+<td>The request bundles two or more decisions that could be made separately</td>
+<td>Split, and run each part through this table again</td>
+<td>Each part may land in a different row</td>
+</tr>
+<tr>
+<td>4</td>
+<td>The blast radius crosses into another team's report, interface or ledger tie-out, and the release is inside UAT freeze</td>
+<td>Defer to the next release, with a dated plan</td>
+<td>Their sign-off can't be rushed honestly</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Any test in the blast radius needs a rerun, new data, a first run or a new pass bar</td>
+<td>Accept with re-test: named reruns, dates, owners sign again</td>
+<td>Stale receipts are the real cost</td>
+</tr>
+<tr>
+<td>6</td>
+<td>None of the above</td>
+<td>Accept now</td>
+<td>The change touches only its own criteria and tests</td>
+</tr>
+</tbody>
+</table></div>
+<p>Run CR-118 through it.</p>
+<p>Rule 1 doesn't fire: the outcome is clear. Rule 2 fires first time round, because RPT-03 is an orphan that probably reads the approval state. Dana confirms it does; we link it and rerun. Second pass, rule 3 fires: one number, two decisions. So we split.</p>
+<p>Part A, the human approval limit: it crosses Finance's report and the ledger export (rule 4 is close), but at Northstar the freeze rule only covers interface changes, and the export's format doesn't change, only which rows are in it. Rule 5 fires. Accept with re-test: TC-101, TC-102, TC-103, TC-155 and TC-160 rerun with new data, Marcus re-signs the tie-out.</p>
+<p>Part B, the agent's auto-approval ceiling: rule 5 would fire too, but TC-140 needs a new pass bar for a band of refunds the golden set has few cases for. Writing those cases and agreeing the bar is a week, not a day. That pushes it past the UAT window, so in practice it's a deferral with a date.</p>
+<p>Splitting needs a second config field, which is a real build item for the platform team. That's fine. It's the honest price of two decisions that were hiding in one number, and it goes on the note.</p>
+<h2 id="using-ai-to-draft-the-impact-list-and-checking-i">Using AI to draft the impact list, and checking it</h2>
+<p>AI is useful here, as a first drafter. Paste it the change request and a plain export of the trace, and it'll produce a readable impact list in a minute. It'll also do two things you have to catch: miss items the trace links but the names don't make obvious, and add items that sound related but aren't linked to anything.</p>
+<p>There's active research on exactly this, and the numbers are worth reading slowly. <a href="https://arxiv.org/abs/2610.33920">DRILS</a> (Etezadi, Darif, Briand and colleagues, submitted 24 Oct 2026) works from the dependencies between requirements and reports an average recall of 87.1% and precision of 76.3% across its three datasets. An earlier paper from the same group, <a href="https://arxiv.org/abs/2511.00262">LLM-Driven Cost-Effective Requirements Change Impact Analysis</a> (latest version September 2026), reaches 85.7% recall on an unseen industrial dataset while the engineer reviews only 3.0% of the requirements, and 95.8% recall when retrieval is added. <a href="https://arxiv.org/abs/2610.04445">World Requirement Model</a> treats requirements and their artifacts as a typed graph, close to the two tables above, but its result rests on 28 scored cases out of 282 synthetic ones, and the authors say plainly that it characterizes the systems they picked. And <a href="https://arxiv.org/abs/2611.09162">Rethinking Requirement-to-Code Traceability</a> (submitted 6 Nov 2026) builds the trace links themselves with agents: the single-agent version hits 80.9% recall but loses 25.8 points of precision, and the authors warn that the averages "explain little" given how much results vary.</p>
+<p>Read those as a BA would. A recall of 85-87% means roughly one impacted item in seven or eight is still missed. On the refund-limit change above, that's about three of the 21 items. That's a good first draft and a bad sign-off, which is why the check after the prompt matters more than the prompt.</p>
+<p>Here's the prompt I'd use.</p>
+<pre><code class="language-text">You are helping a business analyst size a change request.
+
+CHANGE REQUEST
+&lt;paste the ask in the requester's words, and the outcome they want&gt;
+
+TRACE (two CSV tables)
+items: id, type, name, owner, status
+links: src, dst   (dst depends on src)
+&lt;paste both&gt;
+
+TASKS
+1. List every item that may be affected. For each one, give the chain of
+   link IDs from the changed item to it (e.g. REQ-RF-04 &gt; FLD-01 &gt; FLD-02 &gt; RPT-01).
+   If you cannot give a chain using only the links provided, do NOT put the
+   item in this list.
+2. In a separate list called &quot;Suspected, not traced&quot;, put anything you think
+   is affected but has no chain. Say why in one line.
+3. Say whether the request contains more than one decision. Quote the part
+   of the request that each decision comes from.
+4. List the tests that need a rerun, and for each one say whether its test
+   data or its pass bar must change.
+Do not estimate effort. Do not recommend a decision.
+</code></pre>
+<p>Then the check, which takes two minutes because the walk already exists:</p>
+<ol>
+<li>Diff the AI's first list against query 1's IDs. Anything the walk found and the AI didn't is an AI miss; add it.</li>
+<li>For every item in the AI's first list, check the chain it gave. Each step has to exist in <code>links</code>. A chain with a made-up step means the item goes to the suspected list, or out.</li>
+<li>Read the "Suspected, not traced" list properly. This is the part where the AI is worth having. It's the same job as the orphan check and the keyword search: things that might be real and aren't linked. Each one becomes a question to an owner.</li>
+<li>Keep "how much effort" and "should we" with people. The prompt says so on purpose.</li>
+</ol>
+<p>The rule behind all four: the AI may suggest, but only the trace counts as an impact. That's the same idea as the receipts method I use for AI-written user stories. No chain, no impact.</p>
+<h2 id="what-this-method-misses-and-when-it-breaks">What this method misses, and when it breaks</h2>
+<p>The sharpest reader in the comments will ask these, so here they are.</p>
+<p>A trace is only as current as the last person who updated it. If links are added at design time and never touched, the walk gives you last quarter's blast radius. The orphan check helps, and so does a habit of adding a link every time a test or report is created.</p>
+<p>Arrows have a direction, and it's easy to get it backwards. In this schema, <code>dst depends on src</code>. If half your team writes arrows the other way, the walk goes upstream and finds the wrong things. Write the direction in the column comment, and test it with one known pair.</p>
+<p>The walk treats every arrow as "may affect." It doesn't know that INT-01 only changes which rows are in the file, not its format. That judgment is still the BA's job, and it's why the decision table reads the note, not the raw query.</p>
+<p>Depth isn't risk. TC-155 is six hops away and it's the one that would hurt most in production, because it's Finance's tie-out to the ledger. Don't sort by distance and stop reading at hop three.</p>
+<p>And the trace knows nothing about non-functional requirements unless you put them in. A lower limit means more items in the supervisor queue; if there's a "queue page loads in under two seconds at peak" requirement, it belongs in the blast radius. I wrote about writing those so they're testable, and attaching them to stories, in <a href="https://prachitparikhblog.wordpress.com/2026/11/29/non-functional-requirements/">How to write non-functional requirements you can actually test</a>.</p>
+<h2 id="what-i-d-do-on-monday">What I'd do on Monday</h2>
+<ol>
+<li>Export your traceability matrix (or Jira links) into two tables: items and links. Write the arrow direction at the top. If you don't have a matrix, start from the <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/traceability-matrix-template.csv">traceability matrix template in my BA Toolkit</a> and add a column for "depends on".</li>
+<li>Add a status column to tests: designed, run, evidence. Count how many "passed" tests are really designed only. That number alone is worth a conversation.</li>
+<li>Run the orphan check. Every orphan gets an owner or gets deleted.</li>
+<li>Pick the last change request your team accepted and run the walk on it after the fact. Compare the blast radius with what was actually retested. If they match, great. If they don't, you've found your next defect source.</li>
+<li>Put the one-page note and the decision table in your change request template, with "What it really changes" and "Business cost not in the build" as required fields.</li>
+<li>Next time someone says "it's just one number," reply with the walk's count by type before you reply with a yes.</li>
+</ol>
+<h2 id="questions-for-you">Questions for you</h2>
+<ul>
+<li>When a change request arrives late, who sizes it on your team: the BA, the developer who'll build it, or the tester who'll rerun things? Does that choice change what gets counted?</li>
+<li>Have you seen a test stay green and go stale after a change, the way TC-101 does here? How was it caught?</li>
+<li>Would you split CR-118 the way I did, or accept it whole and rerun the agent's golden set this week?</li>
+</ul>
+<p>Tell me in the comments, or reply on <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>. If your team sizes changes by build hours and it works, I want to hear how you handle the reruns.</p>
+<h2 id="references">References</h2>
+<ul>
+<li>IIBA, "Assess Requirements and Designs Changes" task card (BABOK Guide task "Assess Requirements Changes"): <a href="https://www.iiba.org/contentassets/f9bf5368925b4ceb8f29a246ae6bd9e5/task-card-assess-req-and-designs-changes.pdf">https://www.iiba.org/contentassets/f9bf5368925b4ceb8f29a246ae6bd9e5/task-card-assess-req-and-designs-changes.pdf</a></li>
+<li>Microsoft Support, "How to evaluate project change requests": <a href="https://support.microsoft.com/en-us/project/how-to-evaluate-project-change-requests">https://support.microsoft.com/en-us/project/how-to-evaluate-project-change-requests</a></li>
+<li>SQLite, "The WITH Clause" (recursive common table expressions): <a href="https://sqlite.org/lang_with.html">https://sqlite.org/lang_with.html</a></li>
+<li>"DRILS: Dependency-based Requirement Change Impact Analysis Using LLMs", arXiv 2610.33920: <a href="https://arxiv.org/abs/2610.33920">https://arxiv.org/abs/2610.33920</a></li>
+<li>"World Requirement Model: Learning Requirement-Change Consequences from Typed Artifact Graphs", arXiv 2610.04445: <a href="https://arxiv.org/abs/2610.04445">https://arxiv.org/abs/2610.04445</a></li>
+<li>"LLM-Driven Cost-Effective Requirements Change Impact Analysis", arXiv 2511.00262: <a href="https://arxiv.org/abs/2511.00262">https://arxiv.org/abs/2511.00262</a></li>
+<li>"Rethinking Requirement-to-Code Traceability Through Single-Agent and Multi-Agent Approaches", arXiv 2611.09162: <a href="https://arxiv.org/abs/2611.09162">https://arxiv.org/abs/2611.09162</a></li>
+<li>Christiana Mabel Nyuma, "From Requirements to Test Cases: How I Turn Features into Testable Scenarios", Dev.to: <a href="https://dev.to/najbuilds/from-requirements-to-test-cases-how-i-turn-features-into-testable-scenarios-1e77">https://dev.to/najbuilds/from-requirements-to-test-cases-how-i-turn-features-into-testable-scenarios-1e77</a></li>
+<li>ontomato, comment on "7 SQL checks I run before UAT sign-off", Dev.to: <a href="https://dev.to/ontomato/comment/3joab">https://dev.to/ontomato/comment/3joab</a></li>
+<li>Image: "V-model.svg" by Herman Bruyninckx, CC BY-SA 3.0, Wikimedia Commons: <a href="https://commons.wikimedia.org/wiki/File:V-model.svg">https://commons.wikimedia.org/wiki/File:V-model.svg</a></li>
+</ul>
+<h2 id="about-me">About me</h2>
+<p>I'm Prachit Parikh, a business analyst. I turn what stakeholders ask for into requirements a team can test, check the data with SQL, and see changes through UAT. I keep free templates, including a traceability matrix you can turn into the two tables above, in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> on <a href="https://github.com/prachitparikh">GitHub</a>, and I make short animated explainers on <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a>. Besides this site, I write on <a href="https://prachitparikh.substack.com">Substack</a>, <a href="https://medium.com/@prachit.parikh">Medium</a>, <a href="https://prachitparikh.hashnode.dev">Hashnode</a>, <a href="https://dev.to/prachitparikh">Dev.to</a>, <a href="https://prachitparikh-ba.blogspot.com">Blogger</a> and <a href="https://prachitparikhblog.wordpress.com">WordPress</a>, and I answer questions on <a href="https://www.quora.com/profile/Prachit-Parikh-2">Quora</a>. You can also find me on <a href="https://www.linkedin.com/in/prachitp">LinkedIn</a>, <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>, <a href="https://www.kaggle.com/prachitparikh">Kaggle</a>, <a href="https://www.credly.com/users/prachit-parikh">Credly</a>, <a href="https://www.crunchbase.com/person/prachit-parikh-ct">Crunchbase</a> and <a href="https://gravatar.com/prachitparikhba">Gravatar</a>. My case studies are on <a href="https://prachitparikh.github.io/portfolio.html">my portfolio page</a>, and everything is collected on <a href="https://prachitparikh.github.io/">my website</a> and <a href="https://sites.google.com/view/prachit-parikh">my profile hub</a>.</p>
+</article>
+<p class="back"><a href="/blog/">&larr; More articles by Prachit Parikh</a></p>
+</main>
+
+<footer>
+<div class="wrap">
+<span>&copy; 2026 Prachit Parikh. Business analyst writing on AI, data, requirements and UAT.</span>
+<span><a href="/everything.html">Everything</a> &middot; <a href="/portfolio.html">Portfolio</a> &middot; <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> &middot; <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a></span>
+</div>
+</footer>
+
+<script>
+document.querySelectorAll('.yt').forEach(function(b){
+  b.addEventListener('click',function(){
+    var f=document.createElement('iframe');
+    f.src='https://www.youtube-nocookie.com/embed/'+b.dataset.id+'?autoplay=1&rel=0';
+    f.title=b.getAttribute('aria-label');
+    f.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+    f.allowFullscreen=true;
+    b.innerHTML='';b.appendChild(f);b.style.cursor='default';
+  },{once:true});
+});
+</script>
+</body>
+</html>
