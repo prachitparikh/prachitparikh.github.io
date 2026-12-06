@@ -1,0 +1,595 @@
+<p>Picture the Monday UAT kickoff. Someone says, "We'll branch production, and the masking comes along for free." I ran that idea as a test. On a fictional Northstar Systems dataset, I ran 7 common UAT checks on unmasked data and on 6 masked versions of it. Full redaction gave the same answer as unmasked on 3 of the 7 checks. Per-row random substitution managed 2. Tokenizing emails after lowercasing them kept 6 of 7. So UAT test data needs its own requirement, written by the BA before anyone picks a masking method. Below are the counts, the code and a template you can copy.</p>
+<p><em>Prefer to watch? My short video <a href="https://www.youtube.com/watch?v=SG-6rtZeizg">Dashboard Numbers Don't Match? Find the Gap in SQL</a> shows the habit this whole post rests on: check the data with SQL before you trust a result.</em></p>
+<h2>What changed on 2 December</h2>
+<p>On 2 December 2026, AWS put <a href="https://builder.aws.com/content/3MISi36HkFzQjTRWcLL8kPvDAOf/introducing-database-branching-for-amazon-aurora-postgresql">database branching for Amazon Aurora PostgreSQL</a> into preview. A branch is an isolated copy of a production database that you can read, write to and break. It uses copy-on-write storage, so it holds only the data you change. Each branch gets its own serverless compute (0 to 16 ACUs) and its own endpoint.</p>
+<p>A few limits matter for UAT planning. A branch deletes itself after a time to live of up to 90 days, and the builder article says you can't turn that lifetime off. You can create up to 50 branches per database. You can't merge a branch back into production. The article pitches it for AI coding agents testing migrations on real data. It also pitches CI pipelines that create a branch when a pull request opens and drop it when it closes.</p>
+<p>The part a BA should read twice is about masking. Branches copy production's database users, roles, masking and encryption. The builder article says developers and agents can "use production data while inherited masking hides names, emails and card numbers." It also says plainly that branching "doesn't hide private data on its own." Masking has to exist on production first.</p>
+<p><a href="https://www.eweek.com/news/aws-aurora-postgresql-branching-vs-clone-blue-green/">eWeek's write-up on 3 December</a> adds a caveat. I'd pin it to the UAT plan: "Inheriting those controls does not anonymize the underlying data or take away privileges a role already has." It also notes that "a passing branch test won't reveal how the production workload behaves under load." The preview runs in US East (Ohio), Europe (Frankfurt) and Asia Pacific (Mumbai) on Aurora PostgreSQL 17 or later. Each branch is a single instance with no uptime commitment.</p>
+<p>None of this is bad news. It just means a copy of production now costs a few clicks, and "let's test on prod data" will be the default answer again. That makes the next question urgent: what can your UAT tests still prove once the data is masked?</p>
+<p><img alt="Rows of servers in a data center, where a production copy for UAT test data lives" src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/Wikimedia_Foundation_Servers-8055_35.jpg/1280px-Wikimedia_Foundation_Servers-8055_35.jpg" />
+<em>A production copy sits on the same hardware as production. Its masking rules decide what your UAT can prove. Photo: <a href="https://commons.wikimedia.org/wiki/File:Wikimedia_Foundation_Servers-8055_35.jpg">Victor Grigas</a>, Wikimedia Commons, <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</em></p>
+<h2>Should you use production data in UAT?</h2>
+<p>Only a masked copy, and only after you've written down what each UAT scenario needs that data to keep. Without that list, you can't tell whether a passing test proved anything.</p>
+<p>The caution has a long history. The Thoughtworks Technology Radar put <a href="https://www.thoughtworks.com/en-us/radar/techniques/production-data-in-test-environments">production data in test environments</a> in its Hold ring in the October 2021 and March 2022 editions. Its reasons: test systems tend to have weaker protection for private data, and obfuscation usually covers only certain fields. It also mentions an erroneous alert sent from a test system to a whole client base. Its suggestion was fake data, with copying of specific production data kept for cases like reproducing a bug.</p>
+<p>Masking is the middle path, and AWS now ships one version of it. Aurora's dynamic data masking uses the <a href="https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraPostgreSQL.Security.DynamicMasking.html"><code>pg_columnmask</code> extension</a>. You write masking policies per role, and Aurora applies them at query time. In AWS's words, "the underlying data remains unchanged in storage." It's available on Aurora PostgreSQL 16.10 and higher and 17.6 and higher. In the <a href="https://aws.amazon.com/blogs/database/protect-sensitive-data-with-dynamic-data-masking-for-amazon-aurora-postgresql">AWS Database Blog walkthrough</a> from November 2025, <code>mask_email</code> turns <code>john.doe@example.com</code> into <code>XXXXXXXX@XXXXXXX.com</code>.</p>
+<p>Hold that example in your head. It still looks like an email. It would pass a format check. And every customer whose address has the same shape now looks identical to the duplicate-detection query. That's the problem I wanted to measure.</p>
+<h2>The test: 7 UAT checks on 6 masking methods</h2>
+<p>I built a small fictional dataset for Northstar Systems in Python and SQLite and ran every check as SQL. Here's what's in it:</p>
+<ul>
+<li>192 CRM customers. 12 of them are planted duplicates: 8 differ from the original only in email case or padding spaces, and 4 have a name spelled differently with the same email.</li>
+<li>9 planted malformed emails (missing domain, a space, a double <code>@</code>).</li>
+<li>A second "billing system" table with 141 accounts, emails stored lowercase and trimmed. 5 accounts have a deliberately wrong card last-4.</li>
+<li>400 invoices, 150 of them dated on aging-bucket edges (0, 30, 31, 60, 61, 90, 91 days) and either side of the 30 November 2026 cut-off.</li>
+<li>8 birthdays placed within days of a 65th birthday at the cut-off, for an age-band eligibility rule.</li>
+</ul>
+<p>The 7 checks are ones I'd expect in a UAT plan for a CRM-to-billing change:</p>
+<ol>
+<li>Duplicate customer detection on normalised email (lowercase, trimmed).</li>
+<li>Email format validation finds the known bad rows.</li>
+<li>Cross-system match between CRM and billing on normalised email.</li>
+<li>Aging bucket counts (0-30, 31-60, 61-90, 90+) as of the cut-off.</li>
+<li>Month-end cut-off: invoices that fall in the November 2026 period.</li>
+<li>Card last-4 shown in CRM matches billing.</li>
+<li>Age-band rule: customers aged 65 or over at the cut-off.</li>
+</ol>
+<p>Then I ran the same SQL against 7 versions of the data. (a) is unmasked. (b) is full redaction: every letter and digit becomes X, punctuation stays, birth dates become 1900-01-01 and card last-4 becomes XXXX. (c) is per-row random substitution, where each system gets its own random fake values. (d1) is a deterministic token (SHA-256 with a salt) of the raw value. (d2) is the same token taken after <code>lower(trim())</code>. (e) shifts every date by a random amount per row (up to 15 days either way). (f) shifts every date by one fixed amount for the whole dataset, and the tester shifts the as-of date by the same amount. The random seed is fixed at 42, so the run repeats exactly.</p>
+<p>Limits first, so nobody over-reads it. The data is fictional and small. The masking methods are simplified versions of common techniques. They are not Aurora's implementation, and my redaction keeps dots where AWS's <code>mask_email</code> example keeps the <code>.com</code>. Profiles (b) to (d2) leave invoice dates alone, and (d1)/(d2) leave birth dates alone, which is why some date checks match in those columns. The exact counts depend on what I planted. The pattern of which checks break is the finding.</p>
+<p>Here's the result. A star means the answer differs from unmasked.</p>
+<table>
+<thead>
+<tr>
+<th>UAT check</th>
+<th>(a) Unmasked</th>
+<th>(b) Redact to X</th>
+<th>(c) Random per row</th>
+<th>(d1) Token, raw</th>
+<th>(d2) Token, normalised</th>
+<th>(e) Date shift per row</th>
+<th>(f) One fixed shift</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Duplicate groups</td>
+<td>12</td>
+<td>35 *</td>
+<td>0 *</td>
+<td>4 *</td>
+<td>12</td>
+<td>12</td>
+<td>12</td>
+</tr>
+<tr>
+<td>2. Invalid email formats</td>
+<td>13</td>
+<td>13</td>
+<td>0 *</td>
+<td>0 *</td>
+<td>0 *</td>
+<td>13</td>
+<td>13</td>
+</tr>
+<tr>
+<td>3. CRM-billing matched customers</td>
+<td>153</td>
+<td>176 *</td>
+<td>0 *</td>
+<td>48 *</td>
+<td>153</td>
+<td>153</td>
+<td>153</td>
+</tr>
+<tr>
+<td>3b. CRM-billing join rows</td>
+<td>153</td>
+<td>896 *</td>
+<td>0 *</td>
+<td>48 *</td>
+<td>153</td>
+<td>153</td>
+<td>153</td>
+</tr>
+<tr>
+<td>4. Aging 0-30 / 31-60 / 61-90 / 90+</td>
+<td>96/88/88/103</td>
+<td>same</td>
+<td>same</td>
+<td>same</td>
+<td>same</td>
+<td>93/88/74/117 *</td>
+<td>same</td>
+</tr>
+<tr>
+<td>5. Invoices in Nov 2026</td>
+<td>85</td>
+<td>85</td>
+<td>85</td>
+<td>85</td>
+<td>85</td>
+<td>91 *</td>
+<td>78 *</td>
+</tr>
+<tr>
+<td>6. Card last-4 mismatches</td>
+<td>5</td>
+<td>0 *</td>
+<td>0 *</td>
+<td>2 *</td>
+<td>5</td>
+<td>5</td>
+<td>5</td>
+</tr>
+<tr>
+<td>7. Age 65+ at cut-off</td>
+<td>66</td>
+<td>192 *</td>
+<td>48 *</td>
+<td>66</td>
+<td>66</td>
+<td>65 *</td>
+<td>66</td>
+</tr>
+<tr>
+<td>Checks matching unmasked (of 7)</td>
+<td>7</td>
+<td>3</td>
+<td>2</td>
+<td>3</td>
+<td>6</td>
+<td>4</td>
+<td>6</td>
+</tr>
+</tbody>
+</table>
+<p>Two notes on the baseline. The 13 invalid emails are the 9 planted ones plus 4 duplicates whose addresses carry padding spaces, which the format rule rightly rejects. And 153 customers match billing because the 12 duplicates match too, which is exactly what a duplicate test should surface.</p>
+<p>Now the code. It's one file, standard library only.</p>
+<pre><code class="language-python"># Northstar Systems (fictional): does UAT still give the same answer after masking?
+import sqlite3, random, hashlib, re
+from datetime import date, timedelta
+
+SEED = 42
+CUTOFF = date(2026, 11, 30)
+rng = random.Random(SEED)
+
+FIRST = [&quot;Ana&quot;,&quot;Ben&quot;,&quot;Chloe&quot;,&quot;Dev&quot;,&quot;Elena&quot;,&quot;Farid&quot;,&quot;Grace&quot;,&quot;Hiro&quot;,&quot;Isla&quot;,&quot;Jon&quot;,
+         &quot;Kira&quot;,&quot;Liam&quot;,&quot;Maya&quot;,&quot;Nikhil&quot;,&quot;Olga&quot;,&quot;Priya&quot;,&quot;Quinn&quot;,&quot;Rosa&quot;,&quot;Sam&quot;,&quot;Tara&quot;]
+LAST  = [&quot;Shah&quot;,&quot;Lopez&quot;,&quot;Nguyen&quot;,&quot;Okafor&quot;,&quot;Berg&quot;,&quot;Costa&quot;,&quot;Doyle&quot;,&quot;Ivanova&quot;,&quot;Kim&quot;,&quot;Patel&quot;]
+DOMS  = [&quot;northmail.com&quot;,&quot;fastpost.net&quot;,&quot;example.org&quot;]
+
+def rand_date(a, b):
+    return a + timedelta(days=rng.randint(0, (b - a).days))
+
+# ---------- build the &quot;production&quot; data ----------
+customers = []   # (id, name, email, birth_date, card_last4)
+cid = 1
+for i in range(180):
+    f, l = FIRST[i % 20], LAST[(i // 20) % 10]
+    email = f&quot;{f}.{l}{i}@{DOMS[i % 3]}&quot;
+    if i % 3 == 0:
+        email = email.lower()                    # some stored lowercase, some mixed case
+    bd = rand_date(date(1945, 1, 1), date(2004, 12, 31))
+    customers.append([cid, f&quot;{f} {l}&quot;, email, bd, f&quot;{rng.randint(0, 9999):04d}&quot;])
+    cid += 1
+
+# 8 birthdays right at the 65th-birthday boundary around the cut-off (age-band rule)
+for k, d in enumerate([date(1961, 11, 24), date(1961, 11, 27), date(1961, 11, 29), date(1961, 11, 30),
+                       date(1961, 12, 1), date(1961, 12, 3), date(1961, 12, 6), date(1961, 12, 10)]):
+    customers[10 + k][3] = d
+
+# 9 invalid email formats (known bad rows)
+bad = [&quot;ana.shah@&quot;, &quot;ben lopez@fastpost.net&quot;, &quot;chloe.nguyen.northmail.com&quot;, &quot;dev@@example.org&quot;,
+       &quot;elena.berg@northmail&quot;, &quot;farid costa@x.com&quot;, &quot;grace@.com&quot;, &quot;@fastpost.net&quot;, &quot;hiro.doyle@northmail..com&quot;]
+for k, e in enumerate(bad):
+    customers[100 + k][2] = e
+
+# 12 duplicate pairs: 8 differ only by email case/whitespace, 4 by name spelling with identical email
+dups = []
+for k in range(8):
+    src = customers[20 + k]
+    e = src[2]
+    variant = (&quot; &quot; + e.upper() + &quot; &quot;) if k % 2 == 0 else e.title()
+    dups.append([cid, src[1], variant, src[3], src[4]]); cid += 1
+for k in range(4):
+    src = customers[40 + k]
+    first, last = src[1].split()
+    dups.append([cid, f&quot;{first}e {last}&quot;, src[2], src[3], src[4]]); cid += 1
+customers += dups
+
+# billing system: 150 originals, email stored lower/trimmed, card last4 (5 deliberate mismatches)
+billing = []
+for k in range(150):
+    c = customers[k]
+    if 100 &lt;= k &lt; 109:     # invalid-email customers are billed under a corrected address -&gt; skip
+        continue
+    last4 = c[4] if k not in (60, 61, 62, 63, 64) else f&quot;{(int(c[4]) + 1) % 10000:04d}&quot;
+    billing.append([5000 + k, c[2].strip().lower(), last4])
+
+# invoices: dated around month boundaries and aging-bucket edges
+invoices = []
+iid = 1
+edge_days = [0, 1, 29, 30, 31, 32, 59, 60, 61, 62, 89, 90, 91, -1, -2]   # negative = after cut-off
+for k in range(400):
+    cust = customers[k % 180][0]
+    if k &lt; 150:
+        dd = edge_days[k % len(edge_days)]
+        inv = CUTOFF - timedelta(days=dd)
+    else:
+        inv = rand_date(date(2026, 7, 1), date(2026, 12, 3))
+    invoices.append([iid, cust, inv, round(rng.uniform(50, 900), 2)]); iid += 1
+
+# ---------- masking profiles ----------
+def x_redact(s):           # simplified &quot;every letter/digit becomes X&quot;, punctuation kept
+    return re.sub(r&quot;[A-Za-z0-9]&quot;, &quot;X&quot;, s)
+
+def tok(s, n=10):          # deterministic token
+    return hashlib.sha256((&quot;salt-ns|&quot; + s).encode()).hexdigest()[:n]
+
+def fake_email(r):
+    return f&quot;user{r.randint(100000, 999999)}@test.invalid&quot;
+
+def profile(name):
+    r = random.Random(SEED + 1)
+    C = [list(c) for c in customers]
+    B = [list(b) for b in billing]
+    I = [list(i) for i in invoices]
+    cutoff = CUTOFF
+    if name == &quot;b_redact&quot;:
+        for c in C:
+            c[1], c[2], c[3], c[4] = x_redact(c[1]), x_redact(c[2]), date(1900, 1, 1), &quot;XXXX&quot;
+        for b in B:
+            b[1], b[2] = x_redact(b[1]), &quot;XXXX&quot;
+    elif name == &quot;c_random&quot;:
+        for c in C:
+            c[1] = f&quot;{r.choice(FIRST)} {r.choice(LAST)}&quot;
+            c[2] = fake_email(r)
+            c[3] = rand_date(date(1945, 1, 1), date(2004, 12, 31))
+            c[4] = f&quot;{r.randint(0, 9999):04d}&quot;
+        for b in B:
+            b[1], b[2] = fake_email(r), f&quot;{r.randint(0, 9999):04d}&quot;
+    elif name in (&quot;d1_hash_raw&quot;, &quot;d2_hash_norm&quot;):
+        norm = (lambda s: s.strip().lower()) if name == &quot;d2_hash_norm&quot; else (lambda s: s)
+        for c in C:
+            c[1] = &quot;N_&quot; + tok(c[1], 8)
+            c[2] = tok(norm(c[2])) + &quot;@token.invalid&quot;
+            c[4] = f&quot;{int(tok(c[4], 8), 16) % 10000:04d}&quot;
+        for b in B:
+            b[1] = tok(norm(b[1])) + &quot;@token.invalid&quot;
+            b[2] = f&quot;{int(tok(b[2], 8), 16) % 10000:04d}&quot;
+    elif name == &quot;e_shift_row&quot;:
+        for c in C:
+            c[3] = c[3] + timedelta(days=r.randint(-15, 15))
+        for i in I:
+            i[2] = i[2] + timedelta(days=r.randint(-15, 15))
+    elif name == &quot;f_shift_fixed&quot;:
+        shift = timedelta(days=r.randint(-15, 15)) or timedelta(days=9)
+        for c in C:
+            c[3] = c[3] + shift
+        for i in I:
+            i[2] = i[2] + shift
+        cutoff = CUTOFF + shift          # testers shift the as-of date by the same amount
+    return C, B, I, cutoff
+
+# ---------- UAT checks in SQL ----------
+EMAIL_RE = r&quot;^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$&quot;
+def run_checks(C, B, I, cutoff):
+    con = sqlite3.connect(&quot;:memory:&quot;)
+    con.create_function(&quot;valid_email&quot;, 1, lambda e: 1 if re.match(EMAIL_RE, e) else 0)
+    con.execute(&quot;create table crm_customer(id int, name text, email text, birth_date text, card_last4 text)&quot;)
+    con.execute(&quot;create table billing_account(id int, email text, card_last4 text)&quot;)
+    con.execute(&quot;create table invoice(id int, customer_id int, invoice_date text, amount real)&quot;)
+    con.executemany(&quot;insert into crm_customer values (?,?,?,?,?)&quot;, [(a, b, c, d.isoformat(), e) for a, b, c, d, e in C])
+    con.executemany(&quot;insert into billing_account values (?,?,?)&quot;, B)
+    con.executemany(&quot;insert into invoice values (?,?,?,?)&quot;, [(a, b, c.isoformat(), d) for a, b, c, d in I])
+    q = lambda s, *p: con.execute(s, p).fetchone()[0]
+    res = {}
+    res[&quot;1 duplicate groups (normalised email)&quot;] = q(&quot;&quot;&quot;
+        select count(*) from (select lower(trim(email)) k from crm_customer
+                              group by k having count(*) &gt; 1)&quot;&quot;&quot;)
+    res[&quot;2 invalid email formats&quot;] = q(&quot;select count(*) from crm_customer where valid_email(email)=0&quot;)
+    res[&quot;3 CRM-billing matched customers&quot;] = q(&quot;&quot;&quot;
+        select count(distinct c.id) from crm_customer c
+        join billing_account b on lower(trim(c.email)) = lower(trim(b.email))&quot;&quot;&quot;)
+    res[&quot;3b CRM-billing join rows&quot;] = q(&quot;&quot;&quot;
+        select count(*) from crm_customer c
+        join billing_account b on lower(trim(c.email)) = lower(trim(b.email))&quot;&quot;&quot;)
+    buckets = con.execute(&quot;&quot;&quot;
+        select sum(d between 0 and 30), sum(d between 31 and 60), sum(d between 61 and 90), sum(d &gt; 90)
+        from (select julianday(?) - julianday(invoice_date) d from invoice where invoice_date &lt;= ?)&quot;&quot;&quot;,
+        (cutoff.isoformat(), cutoff.isoformat())).fetchone()
+    res[&quot;4 aging 0-30/31-60/61-90/90+&quot;] = &quot;/&quot;.join(str(x) for x in buckets)
+    res[&quot;5 invoices in Nov 2026 period&quot;] = q(
+        &quot;select count(*) from invoice where invoice_date between '2026-11-01' and '2026-11-30'&quot;)
+    res[&quot;6 card last-4 mismatches (valid 4 digits)&quot;] = q(&quot;&quot;&quot;
+        select count(*) from (select distinct c.id, c.card_last4 cl, b.card_last4 bl from crm_customer c
+        join billing_account b on lower(trim(c.email)) = lower(trim(b.email)))
+        where cl &lt;&gt; bl and cl glob '[0-9][0-9][0-9][0-9]'&quot;&quot;&quot;)
+    res[&quot;6b card last-4 not 4 digits&quot;] = q(
+        &quot;select count(*) from crm_customer where card_last4 not glob '[0-9][0-9][0-9][0-9]'&quot;)
+    res[&quot;7 eligible age 65+ at cut-off&quot;] = q(&quot;&quot;&quot;
+        select count(*) from crm_customer
+        where date(birth_date, '+65 years') &lt;= date(?)&quot;&quot;&quot;, cutoff.isoformat())
+    return res
+
+profiles = [&quot;a_unmasked&quot;, &quot;b_redact&quot;, &quot;c_random&quot;, &quot;d1_hash_raw&quot;, &quot;d2_hash_norm&quot;, &quot;e_shift_row&quot;, &quot;f_shift_fixed&quot;]
+results = {p: run_checks(*profile(p)) for p in profiles}
+checks = list(results[&quot;a_unmasked&quot;].keys())
+print(f&quot;Rows: {len(customers)} customers, {len(billing)} billing accounts, {len(invoices)} invoices; seed={SEED}; cut-off={CUTOFF}&quot;)
+print(f&quot;f_shift_fixed shift used: {(profile('f_shift_fixed')[3] - CUTOFF).days} days&quot;)
+w = 22
+print(&quot;check&quot;.ljust(42) + &quot;&quot;.join(p.ljust(w) for p in profiles))
+for ch in checks:
+    base = results[&quot;a_unmasked&quot;][ch]
+    row = ch.ljust(42)
+    for p in profiles:
+        v = results[p][ch]
+        row += (str(v) + (&quot;&quot; if v == base else &quot; *&quot;)).ljust(w)
+    print(row)
+print(&quot;* = differs from unmasked&quot;)
+</code></pre>
+<p>And the real printed output:</p>
+<pre><code class="language-text">Rows: 192 customers, 141 billing accounts, 400 invoices; seed=42; cut-off=2026-11-30
+f_shift_fixed shift used: -14 days
+check                                     a_unmasked            b_redact              c_random              d1_hash_raw           d2_hash_norm          e_shift_row           f_shift_fixed
+1 duplicate groups (normalised email)     12                    35 *                  0 *                   4 *                   12                    12                    12
+2 invalid email formats                   13                    13                    0 *                   0 *                   0 *                   13                    13
+3 CRM-billing matched customers           153                   176 *                 0 *                   48 *                  153                   153                   153
+3b CRM-billing join rows                  153                   896 *                 0 *                   48 *                  153                   153                   153
+4 aging 0-30/31-60/61-90/90+              96/88/88/103          96/88/88/103          96/88/88/103          96/88/88/103          96/88/88/103          93/88/74/117 *        96/88/88/103
+5 invoices in Nov 2026 period             85                    85                    85                    85                    85                    91 *                  78 *
+6 card last-4 mismatches (valid 4 digits) 5                     0 *                   0 *                   2 *                   5                     5                     5
+6b card last-4 not 4 digits               0                     192 *                 0                     0                     0                     0                     0
+7 eligible age 65+ at cut-off             66                    192 *                 48 *                  66                    66                    65 *                  66
+* = differs from unmasked
+</code></pre>
+<h2>What each masking method quietly breaks</h2>
+<p>The table hides the most dangerous failure mode: a broken test that still looks plausible. Nobody files a defect for "0 duplicates found." They mark the scenario passed.</p>
+<h3>Redaction keeps the shape and loses the identity</h3>
+<p>Redaction to X kept the email format check perfect (13 of 13), because the shape survives. But it turned 12 duplicate groups into 35, because unrelated addresses with the same length pattern collapse into one value. The cross-system join went from 153 rows to 896, a fan-out of nearly six times. The card check flipped to 0 mismatches: XXXX equals XXXX, so the 5 planted errors vanished. Every customer became 65 or older, since everyone was born on 1 January 1900.</p>
+<p>There's a second cost that doesn't show up in any count. A tester reading XXXXXXXX on a statement preview can't see whether the right customer got the right letter. If your UAT includes "the reminder goes to the account holder, not the co-signer," redaction makes that scenario untestable by eye.</p>
+<h3>Random substitution makes every check pass the wrong way</h3>
+<p>Per-row random substitution is the worst of the six for UAT. Every fake email was valid, so the format check found 0 bad rows instead of 13. Each system got its own random values, so CRM and billing matched 0 customers instead of 153. Duplicates dropped to 0. The age rule returned 48 instead of 66. Each of those is a clean, believable number. A tester with no baseline would sign off.</p>
+<h3>Tokenizing works only if you normalise first</h3>
+<p>Deterministic tokens are the hero of the table, with one catch. Same input gives the same token, so joins and duplicates survive. But "same input" is literal. Tokenizing the raw email kept only the 4 duplicates that already had identical emails, and matched only 48 of 153 customers to billing. Those 48 are the customers whose CRM email happened to be stored lowercase. Tokenizing after <code>lower(trim())</code> restored 12 duplicates and 153 matches.</p>
+<p>The <a href="https://postgresql-anonymizer.readthedocs.io/en/latest/masking_functions/">PostgreSQL Anonymizer documentation</a> describes the same trade-off. Its pseudonymizing functions "always will return the same fake value based on a seed," and its hashing keeps referential integrity so joins across masked tables still work. It also warns that pseudonymized data is still linked to the real data, and that the salt must be protected as carefully as the original dataset. Tokenizing still costs one check: once every email is a token, the 13 malformed addresses become 0. The format rule needs its own rows.</p>
+<h3>Date shifting keeps intervals or calendar positions, rarely both</h3>
+<p>Random per-row shifting moved the aging buckets from 96/88/88/103 to 93/88/74/117. The 61-90 bucket lost 14 invoices. A follow-up count on the same run showed 17 invoices pushed past the cut-off and 14 pulled in from after it. The 65+ band lost one customer, net. PostgreSQL Anonymizer's <code>dnoise</code> works this way, shifting each value by a random amount within the interval you give it.</p>
+<p>One fixed shift for the whole dataset kept every interval. With the as-of date shifted by the same 14 days, aging and the age rule matched exactly. But the month-end count went from 85 to 78, because a 14-day shift moves records across the 1 November and 30 November boundaries. Any test about fiscal periods, month-end close or "invoices posted this month" is now testing a different month.</p>
+<h3>Dynamic masking adds a twist: who ran the query</h3>
+<p>Aurora's masking applies per role at query time, and storage stays unchanged. So on a branch, the application's service role may see real values while the tester's role sees X. The app's duplicate check might run correctly. The tester's SQL proof of that check might not. Write down which role runs each check, or two people will get two answers from the same branch.</p>
+<h2>My take: write the UAT test data requirement first</h2>
+<p>Here's the position. Before anyone picks a masking method, the BA writes a test data requirement for each UAT scenario: what the data must preserve for that test to mean anything. It sits next to the acceptance criteria and gets reviewed the same way.</p>
+<p>Security teams will push back, and they have a point. Their job is to minimise exposure, and "the BA needs real duplicates" sounds like a request to unmask. But the requirement doesn't ask for less masking. It asks for a masking method that keeps the property the test depends on, or for synthetic rows when no method does. Tokenizing after normalising hides every email in my fixture and still passes 6 of 7 checks. Redaction hides the same emails and passes 3. Both are masked. Only one supports the test.</p>
+<p>The alternative is what happens by default. Someone picks a masking tool for compliance reasons, UAT runs, the numbers look tidy, and the first real duplicate shows up in production. If you already use a <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/uat-plan-template.md">UAT plan template</a>, the test data requirement is one more column in the scenario list.</p>
+<p>A copy of production is only as good as the property your test needs, and masking decides which properties survive.</p>
+<h2>The UAT test data requirements template</h2>
+<p>Copy this into your UAT plan, one row per scenario. I've filled it with the Northstar checks so you can see the level of detail.</p>
+<table>
+<thead>
+<tr>
+<th>Scenario</th>
+<th>What the data must preserve</th>
+<th>Compatible masking</th>
+<th>SQL that proves the copy supports it</th>
+<th>Owner</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Duplicate customer detection</td>
+<td>Duplicates under normalisation (case, spaces)</td>
+<td>Token after <code>lower(trim())</code>; not redaction, not random</td>
+<td>Duplicate group count on copy = count recorded from prod</td>
+<td>BA + data owner</td>
+</tr>
+<tr>
+<td>Email format validation</td>
+<td>Malformed values, as they appear in prod</td>
+<td>None on the format; add synthetic bad rows</td>
+<td>Count of invalid formats &gt; 0 and = planted count</td>
+<td>BA</td>
+</tr>
+<tr>
+<td>CRM-to-billing match</td>
+<td>Same value in both systems maps to same token</td>
+<td>Same token function and salt in both systems</td>
+<td>Distinct matched customers and join rows = prod</td>
+<td>Data engineer</td>
+</tr>
+<tr>
+<td>Aging buckets</td>
+<td>Interval from invoice date to as-of date</td>
+<td>No shift, or one fixed shift with as-of shifted too</td>
+<td>Bucket counts = prod fingerprint</td>
+<td>BA + finance SME</td>
+</tr>
+<tr>
+<td>Month-end cut-off</td>
+<td>Calendar position (which month a date is in)</td>
+<td>No date shift, or synthetic boundary rows</td>
+<td>Count of rows within 2 days of each period edge</td>
+<td>Finance SME</td>
+</tr>
+<tr>
+<td>Card last-4 display</td>
+<td>Real mismatches between systems</td>
+<td>Deterministic token, same in both systems</td>
+<td>Mismatch count = prod; no non-digit values</td>
+<td>QA lead</td>
+</tr>
+<tr>
+<td>Age-band eligibility</td>
+<td>Age at as-of date, birthdays near the threshold</td>
+<td>No shift, or fixed shift with as-of shifted; never a constant date</td>
+<td>65+ count = prod; boundary birthdays present</td>
+<td>BA</td>
+</tr>
+<tr>
+<td>Volumes</td>
+<td>Row counts near prod</td>
+<td>Any method (branching copies all rows)</td>
+<td>Row count per table vs prod, within agreed tolerance</td>
+<td>Data engineer</td>
+</tr>
+</tbody>
+</table>
+<p>The "count recorded from prod" column is the trick that makes this work. Someone with production access runs the same SQL on production before UAT and records only the aggregate numbers. No names, no emails. The tester then runs the identical SQL on the copy and compares. If the numbers differ, the copy can't support that test, and you know before UAT starts instead of after go-live.</p>
+<p>Here are the proof queries in PostgreSQL. They extend the <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/sql/data-validation-checks.sql">SQL data validation checks</a> in my toolkit.</p>
+<pre><code class="language-sql">-- 1. Duplicates survive masking? Compare with the prod fingerprint.
+select count(*) as dup_groups
+from (select lower(trim(email)) as k
+      from crm_customer group by 1 having count(*) &gt; 1) t;
+
+-- 2. Masking collapsed values? Distinct ratio near 1.0 in prod should stay near 1.0.
+select count(distinct email)::numeric / nullif(count(*), 0) as distinct_ratio
+from crm_customer;
+
+-- 3. Cross-system match and fan-out: both numbers should equal prod.
+select count(distinct c.id) as matched_customers, count(*) as join_rows
+from crm_customer c
+join billing_account b on lower(trim(c.email)) = lower(trim(b.email));
+
+-- 4. Invalid formats still present? Zero on a masked copy is a red flag, not a pass.
+select count(*) as invalid_emails
+from crm_customer
+where email !~ '^[^@[:space:]]+@[^@[:space:].]+(\.[^@[:space:].]+)+$';
+
+-- 5. Boundary records present around period edges.
+select count(*) as near_month_end
+from invoice
+where invoice_date between date '2026-10-30' and date '2026-11-02'
+   or invoice_date between date '2026-11-28' and date '2026-12-02';
+
+-- 6. Aging fingerprint as of the agreed cut-off.
+select count(*) filter (where d between 0 and 30)  as b0_30,
+       count(*) filter (where d between 31 and 60) as b31_60,
+       count(*) filter (where d between 61 and 90) as b61_90,
+       count(*) filter (where d &gt; 90)              as b90_plus
+from (select date '2026-11-30' - invoice_date as d
+      from invoice where invoice_date &lt;= date '2026-11-30') t;
+
+-- 7. Which role am I, and what does it see? Run as the tester and as the app role.
+select current_user, email from crm_customer order by id limit 3;
+</code></pre>
+<p>Query 2 is the cheapest early warning. In my fixture, redaction collapsed 180 distinct normalised emails into 57 X patterns, which is what drove the 35 duplicate groups. Tokenizing after normalising kept all 180. If you profile new tables already, this belongs with your <a href="https://prachitparikh.hashnode.dev/sql-data-profiling">SQL data profiling queries</a>.</p>
+<p>If the requirement in a row reads vague ("realistic data", "enough records"), the <a href="https://prachitparikh.github.io/tools/requirements-ambiguity-checker.html">Requirements Ambiguity Checker</a> will flag it and give you the question to ask.</p>
+<h2>Decision table: what the test needs, and which method keeps it</h2>
+<p>Read top to bottom and stop at the first row that matches your scenario.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>If the test needs to preserve...</th>
+<th>Use this</th>
+<th>Avoid</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>What a person sees on screen (right customer, right letter)</td>
+<td>Synthetic named test customers</td>
+<td>Any masking the tester's role sees</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Invalid or messy values as they appear in prod</td>
+<td>Synthetic bad rows added to the copy</td>
+<td>Random substitution, tokenization</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Matches across two systems</td>
+<td>Same deterministic token and salt in both</td>
+<td>Random per row; per-system salts</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Duplicates that differ by case or spaces</td>
+<td>Token after the same normalisation the app uses</td>
+<td>Token of raw value; redaction</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Exact duplicates</td>
+<td>Any deterministic token</td>
+<td>Random per row; redaction</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Which month, quarter or fiscal year a date is in</td>
+<td>No shift, or synthetic boundary rows</td>
+<td>Any date shift</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Intervals between dates (aging, SLAs, age at as-of)</td>
+<td>One fixed shift, with the as-of date shifted too</td>
+<td>Per-row random shift; constant dates</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Boundary values (exactly 30 days, turning 65 today)</td>
+<td>Synthetic rows at each edge</td>
+<td>Relying on prod to have them</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Distribution and volume</td>
+<td>Branch or clone as-is with masking on identifiers only</td>
+<td>Sampling</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Behaviour under load</td>
+<td>A proper performance environment</td>
+<td>A branch</td>
+</tr>
+</tbody>
+</table>
+<p>Rows 1, 2 and 8 all end in synthetic rows. That's deliberate. A masked copy of production gives you volume and realistic mess. It rarely gives you the exact edge case your acceptance criteria name. Plant those yourself.</p>
+<p><img alt="Green padlock icon, standing for data masking for testing" src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/65/Lock-green.svg/400px-Lock-green.svg.png" />
+<em>Masking is a lock on certain properties of the data. Choose the lock per scenario, not per database. Icon: <a href="https://commons.wikimedia.org/wiki/File:Lock-green.svg">Lock-green.svg</a> by Trappist the monk, Wikimedia Commons, CC0.</em></p>
+<h2>Before UAT starts on a masked copy</h2>
+<p>Run this checklist at the UAT readiness review. Each line is a yes or no.</p>
+<ul>
+<li>Roles: you've listed which roles can read which columns on the copy. You've checked that no role keeps unmasked access on the copy by accident. eWeek's point applies: inheritance doesn't take away privileges a role already has.</li>
+<li>Leftovers: query logs, exported CSVs, screenshots in defect tickets and test evidence folders. The branch expires; the export on someone's laptop doesn't.</li>
+<li>Row counts: per table, the copy is within the agreed tolerance of production.</li>
+<li>Fingerprints: the aggregate counts from production match the copy for every scenario in the template.</li>
+<li>Boundary records: rows at each edge your acceptance criteria name are present, planted if needed.</li>
+<li>TTL vs schedule: the branch lifetime (up to 90 days, and in the preview its settings can't be changed after creation) covers UAT, retest and sign-off with slack.</li>
+<li>Defect routing: a failure caused by the copy goes in the data issue bucket from your <a href="https://prachitparikh.substack.com/p/defect-triage-in-uat-how-to-keep">defect triage process in UAT</a>, not the product defect queue.</li>
+<li>No load testing: performance requirements get their own environment. A branch is a single instance with no uptime commitment. If your <a href="https://prachitparikhblog.wordpress.com/2026/11/29/non-functional-requirements/">non-functional requirements you can actually test</a> include response times, test them elsewhere.</li>
+</ul>
+<h2>What I might have wrong</h2>
+<p>My redaction is cruder than Aurora's <code>mask_email</code>, which keeps the <code>.com</code>. A smarter redaction might produce fewer false duplicates than 35, though it would still produce some. My date shift range of 15 days is arbitrary; a smaller range would move fewer records across boundaries, and a larger one would move more. And some teams test duplicate logic only through the application, using its own role. If that role sees unmasked data on the branch, check 1 would pass on any masking method. Then the risk changes from "test can't run" to "who else can see that data."</p>
+<p>I also haven't covered synthetic data generation tools or subsetting. Both are worth their own post.</p>
+<h2>What I'd do on Monday</h2>
+<ol>
+<li>Pull up the UAT scenario list for your next release and add a column: "What must the data preserve?"</li>
+<li>For each scenario touching identity, dates or cross-system matches, write the property in one line.</li>
+<li>Ask the data owner which masking method the copy will use. Map each scenario against the decision table.</li>
+<li>Have someone with production access run the proof queries on production and send you the aggregate counts only.</li>
+<li>Run the same queries on the copy the day it's created. Any mismatch is a readiness blocker, logged before UAT starts.</li>
+<li>Plant synthetic rows for every boundary your acceptance criteria name.</li>
+</ol>
+<h2>Questions for you</h2>
+<ul>
+<li>When your team masks a production copy for UAT, who picks the method: security, the DBA or the test lead? Has a BA ever been in that room?</li>
+<li>Have you seen a UAT pass that later turned out to be a masking artefact, like zero duplicates or a perfect match rate?</li>
+<li>If you tokenize emails, do you normalise case and spaces before hashing, and does that match how the application compares them?</li>
+</ul>
+<p>Leave a comment with your answer, especially if you've solved the month-end boundary problem in a way I haven't tried.</p>
+<p><strong>Read next:</strong> <a href="https://dev.to/prachitparikh/7-sql-checks-i-run-before-uat-sign-off-with-queries-you-can-copy-38h5">7 SQL checks I run before UAT sign-off</a>, with queries you can copy into the proof column above.</p>
+<p><em>Last updated: 13 December 2026.</em></p>
+<h2>References</h2>
+<ol>
+<li>Athena (AWS), "Introducing database branching for Amazon Aurora PostgreSQL," AWS Builder Center, 2 December 2026. https://builder.aws.com/content/3MISi36HkFzQjTRWcLL8kPvDAOf/introducing-database-branching-for-amazon-aurora-postgresql</li>
+<li>Ai Cerrudo, "AWS Previews Aurora PostgreSQL Branching: When to Branch, Clone, or Go Blue/Green," eWeek, 3 December 2026. https://www.eweek.com/news/aws-aurora-postgresql-branching-vs-clone-blue-green/</li>
+<li>AWS, "Using dynamic masking with Aurora PostgreSQL," Amazon Aurora User Guide. https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraPostgreSQL.Security.DynamicMasking.html</li>
+<li>Chirag Dave, Keyur Diwan and Sameer Kumar, "Protect sensitive data with dynamic data masking for Amazon Aurora PostgreSQL," AWS Database Blog, 24 November 2025. https://aws.amazon.com/blogs/database/protect-sensitive-data-with-dynamic-data-masking-for-amazon-aurora-postgresql</li>
+<li>PostgreSQL Anonymizer, "Masking functions" (latest documentation). https://postgresql-anonymizer.readthedocs.io/en/latest/masking_functions/</li>
+<li>Thoughtworks Technology Radar, "Production data in test environments" (Hold; October 2021 and March 2022 editions). https://www.thoughtworks.com/en-us/radar/techniques/production-data-in-test-environments</li>
+</ol>
+<hr />
+<p>I'm Prachit Parikh, a business analyst. I turn what stakeholders ask for into requirements a team can test, check the data with SQL, and see changes through UAT. I keep free templates, including a UAT plan template and the SQL data validation checks behind this post, in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> on <a href="https://github.com/prachitparikh">GitHub</a>, and I make short animated explainers on <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a>. Besides WordPress, I write on <a href="https://prachitparikh.substack.com">Substack</a>, <a href="https://medium.com/@prachit.parikh">Medium</a>, <a href="https://prachitparikh.hashnode.dev">Hashnode</a>, <a href="https://dev.to/prachitparikh">Dev.to</a> and <a href="https://prachitparikh-ba.blogspot.com">Blogger</a>, and I answer questions on <a href="https://www.quora.com/profile/Prachit-Parikh-2">Quora</a>. You can also find me on <a href="https://www.linkedin.com/in/prachitp">LinkedIn</a>, <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>, <a href="https://www.kaggle.com/prachitparikh">Kaggle</a>, <a href="https://www.credly.com/users/prachit-parikh">Credly</a>, <a href="https://www.crunchbase.com/person/prachit-parikh-ct">Crunchbase</a> and <a href="https://gravatar.com/prachitparikhba">Gravatar</a>. Everything is collected on <a href="https://prachitparikh.github.io/">my website</a>, <a href="https://prachitparikh.github.io/portfolio.html">my portfolio page</a> and <a href="https://sites.google.com/view/prachit-parikh">my profile hub</a>.</p>
