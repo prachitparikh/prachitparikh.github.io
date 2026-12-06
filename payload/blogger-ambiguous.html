@@ -1,0 +1,343 @@
+<p>Picture a review call where someone reads "the system should be easy to use" aloud and the whole team groans. That's the famous kind of ambiguity. It's also the rare kind. I ran 625 real, labelled requirements from 15 software projects through a free ambiguity checker, looking for ambiguous requirements examples. 364 got at least one flag. Only 65 (10.4%) had a classic vague word like "easy" or an escape clause like "but not limited to." The quieter problems were far more common: two or more obligations crammed into one line, no actor, and absolute words. Below are the counts, the code, a 10-check review list with real rewrites, and a worked example.</p>
+<p><em>Last updated: 8 December 2026.</em></p>
+<h2>What are ambiguous requirements?</h2>
+<p>An ambiguous requirement is one that two careful readers can understand in two different ways, and both readings fit the words. The IEEE definition that Daniel Berry and colleagues quote in their <a href="https://cs.uwaterloo.ca/~dberry/handbook/ambiguityHandbook.pdf">ambiguity handbook</a> is stricter: a spec is unambiguous only if "every requirement stated therein has only one interpretation."</p>
+<p>The trap is that the person reading usually doesn't notice. The same handbook describes "unconscious disambiguation": a reader grabs the first meaning that comes to mind, "totally oblivious to other meanings." The developer reads one way, the tester reads another way, and both are sure they're right. Nobody finds out until UAT.</p>
+<p>That's why I don't trust my own eyes alone on a long list. I run the list through a checker first, then read the flags as a person.</p>
+<p><img style="max-width:100%;height:auto" alt="Duck-rabbit drawing, a picture with two readings like ambiguous requirements examples" src="https://upload.wikimedia.org/wikipedia/commons/4/45/Duck-Rabbit_illusion.jpg" /></p>
+<p><em>Same drawing, two readings, and each viewer sees one first. A requirement with no actor works the same way: every reader fills in a different "who."</em>
+<em>Image: <a href="https://commons.wikimedia.org/wiki/File:Duck-Rabbit_illusion.jpg">Duck-rabbit</a>, from Joseph Jastrow, "The mind's eye," Popular Science Monthly (1899), via Wikimedia Commons, public domain.</em></p>
+<h2>Why ambiguity costs more this month</h2>
+<p>On 1 December 2026, AWS put a service called Greenlight into preview. According to <a href="https://www.aboutamazon.com/news/aws/aws-greenlight-automated-reasoning-ai-agents">Amazon's announcement</a>, organizations write rules for their AI agents in plain language, and Greenlight turns them into "deterministic rules that get followed every time." The <a href="https://aws.amazon.com/greenlight/">AWS product page</a> says a large language model drafts those rules from your documents, and automated reasoning checks every tool call against them.</p>
+<p>The honest line came from AWS's Marvin Theimer. He told <a href="https://geekwire.com/2026/with-greenlight-aws-is-using-math-to-keep-ai-agents-from-going-rogue">GeekWire</a> that the proof only covers the rules a company specifies, and those rules may not capture everything the company intended.</p>
+<p>That's a requirements problem wearing a math hat. A human developer who reads "refunds over $500 need approval" will probably walk over and ask about $500 exactly. An agent, a rule engine or a Copilot-built flow just picks a reading and runs it, every time. So the gap between what you wrote and what you meant now gets executed instead of smoothed over. Which means the BA's review is the last cheap place to catch it.</p>
+<p>I'm not covering AI-based ambiguity detection or formal methods here. This post is about the review a junior BA or tester can run on Monday with a list, a checker and a few good questions.</p>
+<h2>What I ran: 625 requirements through the checker</h2>
+<p>The data is the tera-PROMISE NFR dataset: 625 natural-language requirements from 15 projects, each labelled functional (255) or non-functional (370). The requirements were collected by Jane Cleland-Huang and colleagues and shared through the PROMISE Software Engineering Repository. I used the public copy in <a href="https://github.com/AleksandarMitrevski/se-requirements-classification">this classification repo on GitHub</a> (file <code>1-exploratory-analysis/data/nfr.csv</code>).</p>
+<p>The checker is this week's <a href="https://github.com/prachitparikh/ba-toolkit">Requirements Ambiguity Checker</a>, a free single page that runs in your browser and works offline. It has 10 regex rules. Each flag comes with the question to ask a stakeholder, and you can export the questions as CSV. The <a href="https://github.com/prachitparikh/ba-toolkit">PDF guide to the checker</a> explains every rule. For the dataset run, I loaded the tool's rule engine straight into Node so the numbers match what the page shows.</p>
+<p>Here's the core of the runner (CSV parsing trimmed):</p>
+<pre style="background:#f5f5f5;padding:10px;overflow-x:auto;font-size:13px;white-space:pre"><code class="language-js">const L = require('./tool/linter-core.js');   // the checker's own rule engine
+// rows: 625 objects {proj, text, cls} read from nfr.csv
+for (const r of rows) {
+  const issues = L.check(r.text);              // list of flags
+  const k = r.cls === 'F' ? 'F' : 'NFR';
+  byCls[k].n++; if (issues.length) { any++; byCls[k].any++; }
+  if (issues.some(x =&gt; x.rule === 'vague' || x.rule === 'escape')) {
+    vagueOrEscape++; byCls[k].vague++;
+  }
+  verdicts[L.verdict(issues)]++;               // 0 flags Clear, 1-2 Check, 3+ Rewrite
+  for (const id of new Set(issues.map(x =&gt; x.rule))) perRule[id]++;   // rows, not hits
+}
+</code></pre>
+<p>And the real printed output (top-word list cut to eight):</p>
+<pre style="background:#f5f5f5;padding:10px;overflow-x:auto;font-size:13px;white-space:pre"><code class="language-text">rows 625
+any issue 364 58.2
+vague or escape 65 10.4
+verdicts { Clear: 261, Check: 275, Rewrite: 89 }
+rows per rule {
+  multiple: 136, vague: 60, time: 18, absolute: 120, boundary: 53,
+  passive: 132, weak: 60, andor: 30, comparative: 6, escape: 7
+}
+byCls {
+  F: { n: 255, any: 89, vague: 10 },
+  NFR: { n: 370, any: 275, vague: 55 }
+}
+top words [ ['easy',13], ['intuitive',7], ['but not limited to',6], ['fast',5],
+  ['acceptable',4], ['easily',4], ['most',4], ['various',4] ]
+projects 15
+</code></pre>
+<p>Limits, before you quote any of this. It's a regex checker, not a judge: it spots patterns, and it can't tell a deliberate "only" from a careless one. The dataset is older (mostly 2000s-era projects, judging by browser names like Netscape Navigator) and was collected for research, not pulled from a live backlog. And a flag is a question, not a defect. A flagged line can be perfectly fine once someone answers the question.</p>
+<h2>The surprise: vague words caught about 1 in 10</h2>
+<p>Here's how many of the 625 requirements each rule flagged. A row counts once per rule, even if the rule matched twice.</p>
+<table style="border-collapse:collapse;width:100%;font-size:14px">
+<thead>
+<tr>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">Flag type</th>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">Rows flagged</th>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">Share of 625</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Several obligations in one line</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">136</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">21.8%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">No actor (passive voice)</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">132</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">21.1%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Absolute words ("all", "only", "100%")</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">120</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">19.2%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Unclear boundary ("within 2 minutes")</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">53</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">8.5%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Weak verbs ("should", "support")</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">60</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">9.6%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Vague words ("easy", "fast")</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">60</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">9.6%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">And/or or a slash</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">30</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">4.8%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Time without a zone or calendar</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">18</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">2.9%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Comparison with no baseline</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">6</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">1.0%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Escape clauses ("but not limited to")</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">7</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">1.1%</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Vague word or escape clause (either)</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">65</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">10.4%</td>
+</tr>
+</tbody>
+</table>
+<p><em>The three most common flags are all structural. The famous vague-word list sits in sixth place.</em></p>
+<p>Of the 364 flagged requirements, 299 had no vague word and no escape clause at all. That's 82.1% of the flagged rows. If your review only hunts for "easy," "fast" and "etc.," you skip more than four in five of the lines a checker would question.</p>
+<p>The vague words that did show up are the usual suspects. "Easy" led with 13 hits, then "intuitive" (7), "but not limited to" (6) and "fast" (5). A typical one: "The product shall be easy for a realtor to learn." Everyone spots that. It's the lines that look clean that slip through.</p>
+<p>Some quiet ones from the data:</p>
+<ul>
+<li>"The audit report shall be displayed to the user." Displayed by what, when, and to which user?</li>
+<li>"The Disputes System shall prevent the creation of duplicate dispute requests 100% of the time." What counts as a duplicate?</li>
+<li>"Izogn Administrator must be able to add new products to the website within 2 minutes." Is 2:00 exactly a pass?</li>
+<li>"The system shall be available for use between the hours of 8am and 6pm." Whose 8am, and on which days?</li>
+</ul>
+<p>None of those has a vague word. Each one would let a developer and a tester build different things in good faith.</p>
+<p>Non-functional requirements were much worse. 275 of 370 (74.3%) got at least one flag, against 89 of 255 functional ones (34.9%). Vague words cluster there too: 55 of the 65 vague-or-escape rows were non-functional. That matches what I wrote in <a href="https://prachitparikhblog.wordpress.com/2026/11/29/non-functional-requirements/">my post on non-functional requirements</a>, which has a table of vague NFR words and their measurable versions. This post adds the counts behind it.</p>
+<p>The verdicts split three ways. 261 came out Clear (no flags), 275 Check (one or two flags) and 89 Rewrite (three or more).</p>
+<h2>Did the checker get it right?</h2>
+<p>Mostly. I drew 30 flagged requirements at random (Python, <code>random.seed(42)</code>, <code>random.sample</code> from the flagged rows) and read each one as a reviewer would. 25 of the 30 had at least one flag I'd actually raise in a review.</p>
+<p>The five misses were all in two rules:</p>
+<ul>
+<li>Three passive-voice flags where the actor was obvious. "The preferred repair facility shall be returned to the user" is clearly the system's job. A person shrugs; the regex can't.</li>
+<li>One requirement followed by its own fit criterion: "The product shall be easy to use by Adjusters and Collision Estimators. 95% of Adjusters and Collision Estimators shall find the product easy to use." The checker counted two obligations. The second sentence is the measure for the first, so that's a fair pairing (though "find it easy" still needs a survey question).</li>
+<li>One second "will" buried inside a clause, counted as a second obligation.</li>
+</ul>
+<p>There's also a known false-positive pattern outside my sample. "Only" matched 42 times, and a lot of those are deliberate access rules like "Only registered customers can purchase streaming movies." That "only" is the whole point of the requirement. The checker still asks "really no exceptions?", and for access rules the answer is usually a quick yes. Fine. A five-second question is cheap.</p>
+<p>So treat the 58.2% as an upper bound on lines that need a human look, not a defect rate. Roughly one flagged line in six won't need a question at all. That's a trade I'll take for a list of 625.</p>
+<h2>Hunt missing actors and undefined edges before vague words</h2>
+<p>Here's my take, and I know some reviewers will push back. A requirement with no actor is worse than one with "fast" in it.</p>
+<p>"Fast" is loud. Everyone in the room sees it, someone asks "how fast?", and it gets a number. It almost never survives to build. "The refund is processed" is silent. It reads like a finished sentence, so nobody stops. Then the developer assumes the payment job does it, the ops lead assumes a person does it, and UAT finds a queue of refunds nobody owns.</p>
+<p>Undefined edges work the same way. "Over $500" reads as precise because it has a number in it. But is $500.00 itself over? The data says this kind of thing is common: 53 rows had a boundary with no stated edge, and 132 had no actor.</p>
+<p>So my review order is:</p>
+<ol>
+<li>Who does it? (no actor, and/or)</li>
+<li>Where's the edge? (boundaries, times, absolutes)</li>
+<li>Is it one thing? (several obligations)</li>
+<li>Is it mandatory? (weak verbs, escape clauses)</li>
+<li>Can we measure it? (vague words, comparisons)</li>
+</ol>
+<p>The vague-word pass still happens. It just goes last, because those lines usually get caught anyway.</p>
+<h2>Ambiguous requirements examples and rewrites: a 10-flag review checklist</h2>
+<p>This is the artifact for this post. Each row has the flag, a real example from the dataset, the question to ask and one way to rewrite it. The rewrites are illustrative. Numbers in them are placeholders you'd confirm with the stakeholder, not facts about these projects.</p>
+<table style="border-collapse:collapse;width:100%;font-size:14px">
+<thead>
+<tr>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">#</th>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">Flag</th>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">Real example (tera-PROMISE)</th>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">Question to ask</th>
+<th style="border:1px solid #ccc;padding:6px;vertical-align:top">One possible rewrite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">1</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">No actor</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The audit report shall be displayed to the user."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Who or what shows it, when, and to which user?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"When an auditor selects Run audit, the system must display the audit report to that auditor."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">2</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Several obligations</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The product must be able to interface with various email servers. The product shall be able to send email."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Can each part pass or fail on its own?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Two lines: "The product must send email through the company mail relay." and "The product must connect to the mail servers listed in appendix B."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">3</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Absolute word</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The Disputes System shall prevent the creation of duplicate dispute requests 100% of the time."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">What counts as a duplicate, and how would we test "100%"?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The Disputes System must reject a new dispute request that matches an open request on card number and transaction ID."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">4</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Unclear boundary</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"Izogn Administrator must be able to add new products to the website within 2 minutes."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Is exactly 2:00 a pass? Measured from when to when?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"...in 120 seconds or less, from opening the Add product form to the product showing on the public catalog page."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">5</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Time without zone or calendar</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The system shall be available for use between the hours of 8am and 6pm."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Whose time zone? Weekends? Holidays?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"...8:00 a.m. to 6:00 p.m. US Eastern, Monday to Friday, except days on the company holiday calendar."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">6</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">And/or or slash</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"System shall let the administrator add/remove categories on the website in under 5 minutes."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Both actions or either? One time limit or two?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Two lines, one for adding a category and one for removing it, each with its own limit.</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">7</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Weak verb</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The product shall be able to support multiple remote users"</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">How many users, doing what, at the same time?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The product must let 50 remote users run searches at the same time, each getting results in 3 seconds or less."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">8</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Escape clause</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The system shall be built such that it is as secure as possible from malicious interference."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Possible according to whom? Which standard? Who signs off?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The system must pass the OWASP ASVS Level 2 checks before release, signed off by the security lead."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">9</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Vague word</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The product shall generate a CMA report in an acceptable time."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Acceptable to whom, in seconds, and how often?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The product must generate a CMA report in 10 seconds or less for 95% of requests."</td>
+</tr>
+<tr>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">10</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Comparison with no baseline</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The system shall have basic data integrity checking to reduce the possibility of incorrect or invalid data being introduced."</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">Reduce from what, to what, measured how?</td>
+<td style="border:1px solid #ccc;padding:6px;vertical-align:top">"The system must reject a record that fails any rule in the data dictionary and show which rule failed."</td>
+</tr>
+</tbody>
+</table>
+<p><em>The order follows my review order, not the frequency table. Rows 1 to 6 are the quiet ones.</em></p>
+<p>Notice what happened in rows 8 and 10. The rewrite didn't add a number. It swapped a hope ("as secure as possible," "reduce the possibility") for a check someone can run. That's usually the better fix. If you want the full pattern for turning a line like this into Given/When/Then, my <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/acceptance-criteria-template.md">acceptance criteria template</a> has the structure.</p>
+<p><img style="max-width:100%;height:auto" alt="Rubin vase style cup or faces illusion: two faces or a cup depending on where the edge is drawn" src="https://upload.wikimedia.org/wikipedia/commons/thumb/7/74/Cup_or_faces_paradox.svg/800px-Cup_or_faces_paradox.svg.png" /></p>
+<p><em>Faces or a cup? The edge decides what you see. "Over $500" hides the same choice: is $500 itself inside the rule or outside it?</em>
+<em>Image: <a href="https://commons.wikimedia.org/wiki/File:Cup_or_faces_paradox.svg">Cup or faces paradox</a>, Bryan Derksen (SVG conversion of an image uploaded by Guam), via Wikimedia Commons, <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</em></p>
+<h2>Worked example: Northstar's refund portal</h2>
+<p>Northstar Systems is a fictional client I use for examples. Picture its returns team handing over six requirements for a new refund portal, the day before build starts. Here they are, run through the same engine (real output):</p>
+<pre style="background:#f5f5f5;padding:10px;overflow-x:auto;font-size:13px;white-space:pre"><code class="language-text">N1 [Check] Refunds over $500 should be approved by a manager.
+   - Unclear boundary: &quot;over $500&quot;
+   - Weak verb: &quot;should&quot;
+N2 [Rewrite] The customer will be notified quickly when the refund is processed.
+   - No actor: &quot;be notified&quot;
+   - Vague word: &quot;quickly&quot;
+   - No actor: &quot;is processed&quot;
+N3 [Rewrite] Return labels must be emailed within 2 business days and/or shown on the order page.
+   - No actor: &quot;be emailed&quot;
+   - Unclear boundary: &quot;within 2&quot;
+   - Time without a zone or calendar: &quot;business days&quot;
+   - And/or: &quot;and/or&quot;
+N4 [Rewrite] All returns are inspected before credit is issued.
+   - Absolute word: &quot;All&quot;
+   - No actor: &quot;are inspected&quot;
+   - No actor: &quot;is issued&quot;
+N5 [Check] The portal shall support exchanges, store credit, etc.
+   - Weak verb: &quot;support&quot;
+   - Escape clause: &quot;etc&quot;
+N6 [Rewrite] Refund processing will be faster than today and errors will be reduced.
+   - Several requirements in one: &quot;2 obligations&quot;
+   - Comparison with no baseline: &quot;faster&quot;
+   - No actor: &quot;be reduced&quot;
+</code></pre>
+<p>Seventeen flags on six lines. Only one is a classic vague word ("quickly"). Here's how I'd turn them into questions for the returns lead.</p>
+<p>N1. "Is a refund of exactly $500.00 approved automatically or sent to a manager?" and "Is approval required, or a nice-to-have?" The checker missed two things a person should add. Which manager, and can a manager approve a refund they created themselves? The tool didn't flag "by a manager" because the actor is named. That's correct grammar and still a gap.</p>
+<p>N2. "Who sends the notice: the portal, the payment provider or a person?" and "Notified of what, exactly: approval, payment sent or money received?" Then "quickly" gets a number.</p>
+<p>N3. "Does the customer get the label by email, on the order page, or both?" plus "Whose business days, and starting from what event?"</p>
+<p>N4. "Who inspects: the warehouse, a vendor or the customer by photo?" Then the absolute: "All returns? What about a $4 item where inspection costs more than the item?" That one usually opens a real policy discussion.</p>
+<p>N5. "Which options are in scope for release 1?" The "etc." becomes a list, and anything not on it goes in an out-of-scope line.</p>
+<p>N6. "Faster than what number today, measured how?" This is two requirements and neither is testable yet.</p>
+<p>Here's the rewritten set after those answers (the answers are fictional too), run again:</p>
+<pre style="background:#f5f5f5;padding:10px;overflow-x:auto;font-size:13px;white-space:pre"><code class="language-text">[Clear] N1a: The portal must route a refund request of $500.00 or more to the Returns Manager queue before payment.
+[Clear] N1b: The portal must block a Returns Manager from approving a refund request they created.
+[Check] N2: The portal must email the customer within 15 minutes of the payment provider confirming the refund.
+   - Unclear boundary: &quot;within 15&quot;
+[Check] N3a: The portal must email a return label to the customer no later than the end of the second business day (US Eastern, Northstar holiday calendar) after the return request.
+   - Time without a zone or calendar: &quot;business day&quot;
+[Clear] N3b: The portal must show the same return label on the customer's order page as soon as it exists.
+[Clear] N4: A warehouse inspector must record a pass or fail inspection for each returned item before the portal issues store credit or a refund.
+[Clear] N5a: The portal must let a customer choose an exchange for the same item in a different size or color.
+[Clear] N5b: The portal must let a customer choose store credit instead of a refund to the original payment method.
+[Rewrite] N6: The portal must complete 95% of refund payments within 3 business days of an inspection pass, measured monthly against the September 2026 baseline of 6.1 days.
+   - Unclear boundary: &quot;within 3&quot;
+   - Time without a zone or calendar: &quot;business days&quot;
+   - Time without a zone or calendar: &quot;monthly&quot;
+</code></pre>
+<p>Six lines became nine, and the flags dropped from 17 to 5. I left the remaining flags in on purpose, because they teach the most.</p>
+<p>N1a now has an explicit edge ("$500.00 or more"), and the checker leaves it alone. N3a names the zone and the calendar, but the regex only looks at "business day" and not the bracket after it. N6 still scores Rewrite even though it has a baseline and a measure. "Within 3 business days" is a fair flag, though: write a test for a payment on day 3 at 11:59 p.m.</p>
+<p>And N3b came out Clear with "as soon as it exists" in it. That phrase is vague and no rule caught it. A person should still ask "how soon is soon?"</p>
+<p>That's the whole point of the exercise. The checker gets you a list of questions in seconds. You still read every line.</p>
+<h2>How to raise flags without annoying everyone</h2>
+<p>If you're new, the hard part isn't spotting the problems. It's sending 40 questions to a stakeholder who thinks the document is done.</p>
+<p>A few things that help:</p>
+<ul>
+<li>Send questions, not corrections. "Is $500.00 itself included?" gets an answer. "Requirement N1 is ambiguous" gets defensiveness. The checker's CSV export already phrases each flag as a question, so you can paste it straight into an email or a ticket.</li>
+<li>Group by person. The returns lead answers N1, N4 and N5. The payments team answers N2 and N6. Nobody wants to read questions meant for someone else.</li>
+<li>Bring a proposed answer. "I've assumed $500.00 goes to a manager. Correct?" is faster to answer than an open question, and it shows you've thought about it.</li>
+<li>Do it in the room when you can. Ten minutes at the end of a workshop beats three days of email. My <a href="https://prachitparikh-ba.blogspot.com/2026/11/how-i-run-requirements-workshop.html">requirements workshop walkthrough</a> has the agenda I use, and a "parking lot" for exactly these questions.</li>
+</ul>
+<p>Testers, this is your way in too. You don't need permission to review requirements. Run the list through the checker, pick the five flags that would change a test case, and ask about those. Questions like "what's the expected result at exactly $500?" are the most useful thing you can bring to a refinement call.</p>
+<p>For more on writing lines a tester can't misread in the first place, see <a href="https://prachitparikh.substack.com/p/writing-requirements-people-can-actually">writing requirements people can actually test</a> on Substack.</p>
+<h2>What I might have wrong</h2>
+<p>The dataset is old and academic. Requirements written by experienced BAs in 2026 might have fewer passive-voice lines and more user stories. I'd like to run the same count on a modern backlog, but I don't have a public one with this kind of labelling.</p>
+<p>The rules shape the result. If the checker had a 200-word vague list instead of 81 words and phrases, the vague-word share would rise. I think it would still trail the structural problems, but that's a belief, not a count.</p>
+<p>"No actor" may be over-counted. Three of my five hand-check misses were passive flags with an obvious actor. Even if a fifth of the passive flags were noise, about 105 rows would remain, still well ahead of vague words at 60.</p>
+<p>And the 25-of-30 hand check is one reader (me) on a small sample. Call it a sanity check, not a precision figure.</p>
+<p>Research tools go further than a regex list. One 2024 study by Zakeri-Nasrabadi and Parsa <a href="https://arxiv.org/abs/2403.17479">scored the testability of 985 requirements</a> using nine automatically detected "requirement smells." It reported better smell-detection recall than the earlier tool it compared against. That kind of tool is worth watching. A free page you can run offline before a review is a different job.</p>
+<h2>What I'd do on Monday</h2>
+<ol>
+<li>Take the next requirements batch you're asked to review. Paste it into the <a href="https://github.com/prachitparikh/ba-toolkit">free ambiguity checker</a>, one requirement per line.</li>
+<li>Sort the flags by my review order: actors first, then edges, then bundles, then weak verbs, then vague words.</li>
+<li>Read every flag as a person. Delete the noise (deliberate "only" rules, obvious actors).</li>
+<li>Turn what's left into questions, grouped by who can answer them. Export the CSV and add a proposed answer to each.</li>
+<li>Rewrite the lines once answers come in, and run the list again. Expect some flags to remain. Check each one you leave.</li>
+<li>For any line that will be read by an agent, a rule engine or an automated flow, treat "no actor" and "no edge" as blockers, not questions. A machine won't ask.</li>
+</ol>
+<p>The checker, the PDF guide and the acceptance criteria template all live in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit on GitHub</a>, and the rest of my posts are linked from my <a href="https://sites.google.com/view/prachit-parikh">profile hub</a>.</p>
+<h2>Questions for you</h2>
+<ol>
+<li>When you review requirements, which problem do you look for first, and has it ever let a quieter one slip through to UAT?</li>
+<li>If you're a tester: do you get to ask questions about requirements before build, or only after a defect?</li>
+<li>Have you seen a passive-voice requirement ("the refund is processed") turn into a real ownership gap? What did it cost to fix?</li>
+</ol>
+<p>Leave a comment with your answer, or with a requirement you'd like run through the checker (fictional or scrubbed, please).</p>
+<p><strong>Read next:</strong> <a href="https://prachitparikhblog.wordpress.com/2026/11/29/non-functional-requirements/">How to write non-functional requirements you can actually test</a>, where the vague-word table this data backs up lives.</p>
+<h2>References</h2>
+<ul>
+<li>Todd Bishop, "With Greenlight, AWS is using math to keep AI agents from going rogue," GeekWire, 1 December 2026. https://geekwire.com/2026/with-greenlight-aws-is-using-math-to-keep-ai-agents-from-going-rogue</li>
+<li>AWS, "AWS Greenlight" product page (preview). https://aws.amazon.com/greenlight/</li>
+<li>Amazon, AWS Greenlight announcement, published 1 December 2026. https://www.aboutamazon.com/news/aws/aws-greenlight-automated-reasoning-ai-agents</li>
+<li>Aleksandar Mitrevski, se-requirements-classification (public copy of the tera-PROMISE NFR dataset: 625 requirements, 15 projects, Cleland-Huang et al., via the PROMISE Software Engineering Repository). https://github.com/AleksandarMitrevski/se-requirements-classification</li>
+<li>Daniel M. Berry, Erik Kamsties and Michael M. Krieger, "From Contract Drafting to Software Specification: Linguistic Sources of Ambiguity," handbook v1.0, November 2003. https://cs.uwaterloo.ca/~dberry/handbook/ambiguityHandbook.pdf</li>
+<li>Morteza Zakeri-Nasrabadi and Saeed Parsa, "Natural Language Requirements Testability Measurement Based on Requirement Smells," arXiv 2403.17479v1, 26 March 2024. https://arxiv.org/abs/2403.17479</li>
+<li>Mario Maldari, "Five ways ambiguous language will ruin your requirements," Jama Software. https://www.jamasoftware.com/blog/five-ways-ambiguous-language-will-ruin-your-requirements/</li>
+</ul>
+<hr />
+<p>I'm Prachit Parikh, a business analyst. I turn what stakeholders ask for into requirements a team can test, check the data with SQL, and see changes through UAT. I keep free templates, including the Requirements Ambiguity Checker and an acceptance criteria template, in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> on <a href="https://github.com/prachitparikh">GitHub</a>, and I make short animated explainers on <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a>. Besides Blogger, I write on <a href="https://prachitparikh.substack.com">Substack</a>, <a href="https://medium.com/@prachit.parikh">Medium</a>, <a href="https://prachitparikh.hashnode.dev">Hashnode</a>, <a href="https://dev.to/prachitparikh">Dev.to</a> and <a href="https://prachitparikhblog.wordpress.com">WordPress</a>, and I answer questions on <a href="https://www.quora.com/profile/Prachit-Parikh-2">Quora</a>. You can also find me on <a href="https://www.linkedin.com/in/prachitp">LinkedIn</a>, <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>, <a href="https://www.kaggle.com/prachitparikh">Kaggle</a>, <a href="https://www.credly.com/users/prachit-parikh">Credly</a>, <a href="https://www.crunchbase.com/person/prachit-parikh-ct">Crunchbase</a> and <a href="https://gravatar.com/prachitparikhba">Gravatar</a>. Everything is collected on <a href="https://prachitparikh.github.io/">my website</a>, <a href="https://prachitparikh.github.io/portfolio.html">my portfolio page</a> and <a href="https://sites.google.com/view/prachit-parikh">my profile hub</a>.</p>
