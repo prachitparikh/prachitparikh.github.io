@@ -1,0 +1,271 @@
+<p>Picture a sign-off meeting where someone reads out "Refunds over $200 need manager approval" and everyone nods. I took that one sentence and encoded six defensible formal readings of it against a fictional log of 1,072 refund requests. The readings disagreed on 172 requests, and the money the agent could pay out alone moved by $18,923.23. That's the problem with AI agent business rules once a tool like AWS Greenlight can enforce them perfectly: the math will hold the agent to whichever reading you approve. So the BA's job shifts from "write the rule" to "write the rule so only one reading survives." Below is the run, the code, and a rule card you can copy.</p>
+<p><em>Prefer to watch? My short video <a href="https://www.youtube.com/watch?v=QF16ElYV52E">Write the "Never" Rules: Guardrail Requirements for AI Agents</a> covers the hard limits an agent must never cross. This post is about the conditional rules that sit next to them.</em></p>
+<h3>What AWS Greenlight announced on 1 December</h3>
+<p>At re:Invent on 1 December 2026, AWS put a service called Greenlight into preview. The <a href="https://aws.amazon.com/greenlight/">AWS product page</a> describes the flow. A new agent starts deny-by-default, with no access to tools, data or network destinations until you approve them. Greenlight recommends sources for rules: your procedures, security standards, AWS Context graphs and past tool calls. An LLM drafts policies from those sources and from the agent's traces.</p>
+<p>Then the part that makes this different from a guardrail prompt. Automated reasoning checks the drafted rules for conflicts, including tool permissions or network paths that could reach something you didn't approve. Nothing takes effect until a person approves it. Before you accept a change, Greenlight "shows the scenarios and recorded tool calls it would block." Approved policies deploy to Amazon Bedrock AgentCore Gateway or Strands Box and are enforced "deterministically outside your agent's harness." You can also feed it newer traces and it proposes updated rules to compare and approve.</p>
+<p><a href="https://www.aboutamazon.com/news/aws/aws-greenlight-automated-reasoning-ai-agents">Amazon's own announcement</a> adds that the agent can't see or alter the rules. It lists companies looking at or planning to use it, including Delta Air Lines, Salesforce, ServiceNow, Accenture, LoanLogics and Datadog. Datadog's example is useful for this post: it's connecting its AI Gateway to Greenlight to enforce caps on cumulative model spend. Cumulative. Hold that word.</p>
+<p><a href="https://geekwire.com/2026/with-greenlight-aws-is-using-math-to-keep-ai-agents-from-going-rogue">GeekWire's write-up by Todd Bishop</a> quotes AWS's Marvin Theimer on why probabilistic guardrails fall short: "It runs 99 out of 100 times, but as I get to scale, that's not good enough." And: "I need 100 percent." The same article reports that Theimer acknowledged the limit. The proof covers only the rules a company specifies, and those rules may not capture everything the company meant. One of Amazon's demos showed the kind of slip this is for: an agent moving one traveler to an earlier flight and leaving a companion on standby with no ticket.</p>
+<p>That acknowledgment is the whole story for a BA. When enforcement is perfect, the requirement is the only place left for the error to live.</p>
+<p>The timing isn't isolated, either. <a href="https://www.techrepublic.com/article/news-salesforce-personal-ai-agent-registration/">TechRepublic reports</a> that Salesforce opens registration for personal AI agents on 8 December 2026. Customers have until 8 March 2027 to register the personal agents they already use, and enterprise and partner agents are targeted for February 2027. An agent's permission to act stays bounded by what its employee can do. So within a few weeks, two large vendors are asking teams to state, in writing, who an agent acts for and what it may do. Somebody has to write that down well.</p>
+<h3>The finding: one sentence, six enforced policies</h3>
+<p>Here's the setup, so you can judge the number before you read it.</p>
+<p>I generated a fictional refund log for Northstar Systems, the made-up client I use for worked examples. It has 900 orders and 1,072 refund requests over November 2026, with a fixed random seed so the run repeats. Each request has an order ID, customer ID, timestamp, currency, pre-tax amount and amount including tax (a flat 7.25%). 195 requests are in euros or pounds, converted at fixed, fictional rates. 222 orders have more than one refund request against them. Three requests are exactly $200.00 including tax and three are exactly $200.00 before tax.</p>
+<p>Then I took one rule, "Refunds over $200 need manager approval," and wrote six readings of it. Each is something a reasonable engineer, or a reasonable LLM drafting a policy, could produce from that sentence.</p>
+<figure><img alt="Table of six formal readings of the rule Refunds over $200 need manager approval, with requests the agent handles alone, escalations and dollars paid without approval for each reading; the spread is $18,923.23" src="https://prachitparikh.github.io/img/blog/prachit-parikh-ai-agent-business-rules-six-readings.png"></figure>
+<p><em>Same sentence, six enforced policies. The gap between the loosest and strictest reading is $18,923.23 paid out with no manager involved.</em></p>
+<p>Six readings produced six different escalation counts, from 111 to 250. 172 of the 1,072 requests (16.0%) get a different verdict depending on which reading you pick. The per-order reading alone sends 111 more requests to a manager than the plain per-refund reading.</p>
+<p>Limits, stated plainly. The data is fictional and generated by my script. So the size of the gap depends on my choices: the share of split refunds, the order values, the currency mix. I didn't run AWS Greenlight. I'm not testing AWS or claiming Greenlight would pick any of these readings. The point is narrower. One sentence written in a sign-off meeting maps to several policies a formal engine could enforce, and they move real money differently. Your numbers will differ. The fact that they differ won't.</p>
+<figure><img alt="Engraving of an abacus from the 1875 Encyclopaedia Britannica, a reminder that AI agent business rules need exact arithmetic" src="https://upload.wikimedia.org/wikipedia/commons/a/af/Abacus_6.png"></figure><p><em>An abacus can't round "over" to "at or over" for you. A formal policy can't either: it does exactly what the rule says. Image: Abacus engraving, Encyclopaedia Britannica 9th edition (1875), via Wikimedia Commons, public domain.</em></p>
+<h3>How do you write AI agent business rules a formal engine can enforce?</h3>
+<p>Write each rule so that only one formal reading fits it. Name the actor, the action, the scope and time window, and the boundary (inclusive or not). Then name the units, the source of truth for the amount, and what happens on deny. Then attach test cases for the exact boundary and the split case, and approve those cases along with the rule.</p>
+<p>That's the short answer. The rest of this post shows where each field comes from in the log.</p>
+<h3>Where the six readings come from</h3>
+<p>The readings didn't come from bad engineering. Each one comes from a question the sentence didn't answer. I'll take them one layer at a time, in order of how much money they moved.</p>
+<h4>Currency: "$200" in which currency?</h4>
+<p>Reading A compares the stored amount to 200 with no conversion. For a euro refund, that compares 210 euros to 200 and calls it over. For a pound refund of 180, it calls it under, even though 180 pounds is about $229 at the fixture's rate. Compared with the converted reading B, eight requests flip from "escalate" to "agent pays alone."</p>
+<p>Eight sounds small. Now picture the same agent rolled out to a market where most refunds are in yen. The rule as written has a dollar sign in it, and that dollar sign is doing a lot of quiet work. A formal policy needs the comparison currency, the conversion rate source and the moment of conversion (order date or refund date). Otherwise the engine enforces whatever the field holds.</p>
+<h4>Boundary: is $200.00 over $200?</h4>
+<p>Reading C uses "at or over" instead of "strictly over." Three requests in the log are exactly $200.00 including tax, and those three flip. That's the smallest change in the table, and it's the one people argue about longest in workshops, because everyone has a strong intuition and the intuitions don't match.</p>
+<p>This is also the easiest one to settle. Write "more than $200.00" or "$200.00 or more," and add the exact-boundary case to the test list. This week's free browser tool in the BA Toolkit, the <a href="https://prachitparikh.github.io/tools/requirements-ambiguity-checker.html">Requirements Ambiguity Checker</a>, flags "over $200" as an unclear boundary for this reason. It gives you the question to ask: is the edge included?</p>
+<h4>Tax: before or after?</h4>
+<p>Reading D compares the pre-tax amount. 28 requests that reading B escalates become "agent pays alone." That includes the three requests that are exactly $200.00 before tax, which are $214.50 once tax is added. Which number did the finance manager mean when she said $200? The one on the customer's receipt, or the one in the ledger's revenue line? Both are defensible. A formal engine will only ever enforce one of them.</p>
+<h4>Aggregation: per what, over what window?</h4>
+<p>This is where the money moves. Reading E keeps a running total per order. The second half of a split refund pushes the order over $200, so it escalates, even though each half is under. Compared with B, 111 requests flip to "escalate."</p>
+<p>Reading F keeps a running total per customer per calendar day, which catches a customer who asks for $120 on one order and $130 on another an hour later. Compared with B, 86 requests flip.</p>
+<p>Splitting is the oldest trick in approval limits. People split invoices to stay under a purchase-order limit. An agent won't split on purpose, but a customer asking twice will produce the same pattern, and so will an agent that retries after a timeout. (That last one is its own failure mode; I wrote up <a href="https://prachitparikh.hashnode.dev/ai-agent-retry-idempotency">why a timeout means UNKNOWN for an agent</a> on Hashnode.)</p>
+<p>Notice what this does to the Datadog example. A cap on cumulative model spend only makes sense once someone states the window: per day, per month, per agent, per team. The plain sentence almost never says. That's the field that moved the most money in my fixture.</p>
+<h3>The rules nobody wrote</h3>
+<p>The travel demo in the GeekWire piece is the better warning. Moving one traveler to an earlier flight was presumably allowed. Nobody wrote "don't separate travelers on the same booking." Every rule held. The outcome was still wrong.</p>
+<p>The refund log shows the same thing. I looked for cases that none of the six readings even considers:</p>
+<figure><img alt="Table of companion gaps: 82 orders refunded for more than they cost ($13,613.06), 63 of them never seen by a manager, 58 requests after 90 days ($6,009.02), 53 paid alone, 16 requests from someone other than the customer ($3,251.40)" src="https://prachitparikh.github.io/img/blog/prachit-parikh-ai-agent-business-rules-companion-gaps.png"></figure>
+<p><em>The approval rule can be enforced perfectly and still pay out more than an order cost, because no rule said refunds can't exceed the order total.</em></p>
+<p>The over-refund line is the one I'd take to a stakeholder first. Under reading B, 63 orders got back more than they cost and a manager never saw any request on them, because every individual refund was under $200. No approval rule fixes that. It needs its own rule: total refunds on an order can't exceed what was paid, net of earlier refunds. The 90-day line needs a return-window rule. The household line needs a rule about who may request a refund on an order. That's the same question Salesforce is now forcing about agents: who is this acting for, and are they allowed?</p>
+<p>Companion rules are where "deny-by-default" helps and where it doesn't. Deny-by-default stops the agent calling a tool you never approved. It doesn't stop the agent calling the refund tool you did approve, with arguments no rule thought to constrain.</p>
+<h3>The take: approve the test cases, not the sentence</h3>
+<p>Here's where I'd expect pushback. I wouldn't let a team approve an LLM-drafted rule from its text alone. I'd ask them to approve a short list of concrete cases with expected verdicts, and accept the rule only if the formal policy reproduces every one. Greenlight already shows "the scenarios and recorded tool calls it would block." Treat that list as the thing you sign, and add the cases it didn't show you.</p>
+<p>I'd go a step further and say: don't let a tool draft your rules from past tool calls until you've written the expected verdicts yourself. Traces record what the agent did, not what the business meant. Ivo Kohler made this point well <a href="https://x.com/IvoKohler9/status/2120207360635355228">in a post on X</a>: expected results have to come from the requirements, not from what the implementation produces. A rule mined from last month's traces will happily encode last month's over-refunds as normal behaviour.</p>
+<p>The counterargument is fair. Drafting from traces finds rules nobody would think to write, and a rule list built only from a workshop misses edge cases too. I'd still sequence it: requirement first, traces second, as a gap check against what you wrote.</p>
+<p>On where the rules live, a reader called AI Automation Lab put it well in a <a href="https://substack.com/@prachitparikh/note/c-384057004">reply to my Substack Note</a>. "Never" rules only hold when they're enforced deterministically outside the prompt. Greenlight is AWS building exactly that. Which means the quality of the rule text now decides the quality of the control.</p>
+<h3>The code and the printed output</h3>
+<p>Everything in the tables above comes from this script. It runs with Python 3 and the built-in sqlite3 module, no installs.</p>
+<pre><code class="language-python"># Northstar Systems (fictional) refund-agent log: one rule, six formal readings.
+import random, sqlite3
+from datetime import datetime, timedelta
+
+random.seed(20261210)
+FX = {&quot;USD&quot;: 1.00, &quot;EUR&quot;: 1.08, &quot;GBP&quot;: 1.27}   # fixed, fictional rates
+db = sqlite3.connect(&quot;:memory:&quot;)
+db.executescript(&quot;&quot;&quot;
+CREATE TABLE orders(order_id INTEGER PRIMARY KEY, customer_id INT, order_ts TEXT,
+                    currency TEXT, order_total REAL);
+CREATE TABLE refunds(request_id INTEGER PRIMARY KEY, order_id INT, customer_id INT,
+                     request_ts TEXT, currency TEXT, amount_pretax REAL, tax REAL,
+                     amount_incl_tax REAL);
+&quot;&quot;&quot;)
+start = datetime(2026, 11, 1)
+orders = []
+for oid in range(1, 901):
+    cust = random.randint(1, 450)
+    cur = random.choices([&quot;USD&quot;, &quot;EUR&quot;, &quot;GBP&quot;], [80, 12, 8])[0]
+    total = round(random.lognormvariate(4.9, 0.6), 2)
+    ots = start - timedelta(days=random.randint(0, 75), minutes=random.randint(0, 1439))
+    orders.append((oid, cust, ots.isoformat(sep=&quot; &quot;), cur, total))
+db.executemany(&quot;INSERT INTO orders VALUES (?,?,?,?,?)&quot;, orders)
+
+rid = 0
+def add(order, pretax, when, cust=None):
+    global rid
+    rid += 1
+    oid, ocust, _, cur, _ = order
+    tax = round(pretax * 0.0725, 2)
+    db.execute(&quot;INSERT INTO refunds VALUES (?,?,?,?,?,?,?,?)&quot;,
+               (rid, oid, cust or ocust, when.isoformat(sep=&quot; &quot;), cur,
+                round(pretax, 2), tax, round(pretax + tax, 2)))
+
+for order in orders:
+    oid, cust, ots, cur, total = order
+    pretax_total = total / 1.0725
+    when = start + timedelta(days=random.randint(0, 29), minutes=random.randint(0, 1439))
+    r = random.random()
+    if r &lt; 0.70:                       # one refund, part or all of the order
+        add(order, pretax_total * random.choice([1, 1, 0.5, 0.3]), when)
+    elif r &lt; 0.85:                     # split refund on the same order, same day
+        a = random.uniform(0.3, 0.7)
+        add(order, pretax_total * a, when)
+        add(order, pretax_total * (1 - a), when + timedelta(minutes=random.randint(5, 300)))
+    elif r &lt; 0.88:                     # over-refund: two &quot;full&quot; refunds on one order
+        add(order, pretax_total, when)
+        add(order, pretax_total, when + timedelta(hours=random.randint(1, 30)))
+    elif r &lt; 0.90:                     # a household member asks for the refund
+        add(order, pretax_total, when, cust=random.randint(451, 500))
+    # else: no refund requested
+
+# boundary cases: exactly 200 incl. tax, and exactly 200 pre-tax
+for k in range(6):
+    o = random.choice([x for x in orders if x[3] == &quot;USD&quot;])
+    pre = 200 / 1.0725 if k &lt; 3 else 200.0
+    add(o, pre, start + timedelta(days=random.randint(0, 29), hours=random.randint(8, 20)))
+# repeat requests: same customer, same day, different orders
+for k in range(40):
+    c = random.randint(1, 450)
+    mine = [x for x in orders if x[1] == c] or [random.choice(orders)]
+    day = start + timedelta(days=random.randint(0, 29), hours=9)
+    for i in range(2):
+        add(random.choice(mine), random.uniform(90, 150), day + timedelta(hours=3 * i))
+db.commit()
+
+db.executescript(&quot;&quot;&quot;
+CREATE VIEW r AS
+SELECT f.*, f.amount_incl_tax * CASE f.currency WHEN 'USD' THEN 1.0 WHEN 'EUR' THEN 1.08 ELSE 1.27 END AS incl_usd,
+       f.amount_pretax  * CASE f.currency WHEN 'USD' THEN 1.0 WHEN 'EUR' THEN 1.08 ELSE 1.27 END AS pre_usd,
+       substr(f.request_ts, 1, 10) AS req_day
+FROM refunds f;
+CREATE VIEW verdicts AS
+SELECT request_id, incl_usd,
+  CASE WHEN amount_incl_tax &gt; 200 THEN 1 ELSE 0 END AS a_raw_gt,
+  CASE WHEN incl_usd &gt; 200 THEN 1 ELSE 0 END AS b_usd_gt,
+  CASE WHEN incl_usd &gt;= 200 THEN 1 ELSE 0 END AS c_usd_ge,
+  CASE WHEN pre_usd &gt; 200 THEN 1 ELSE 0 END AS d_pretax_gt,
+  CASE WHEN SUM(incl_usd) OVER (PARTITION BY order_id ORDER BY request_ts, request_id) &gt; 200
+       THEN 1 ELSE 0 END AS e_order_cum,
+  CASE WHEN SUM(incl_usd) OVER (PARTITION BY customer_id, req_day ORDER BY request_ts, request_id) &gt; 200
+       THEN 1 ELSE 0 END AS f_cust_day
+FROM r;
+&quot;&quot;&quot;)
+
+n, total = db.execute(&quot;SELECT COUNT(*), ROUND(SUM(incl_usd),2) FROM r&quot;).fetchone()
+print(f&quot;Refund requests: {n}   Orders: {len(orders)}   Total requested (USD incl. tax): ${total:,.2f}&quot;)
+print(&quot;Exactly $200.00 incl. tax:&quot;, db.execute(&quot;SELECT COUNT(*) FROM r WHERE ROUND(incl_usd,2)=200&quot;).fetchone()[0],
+      &quot;| exactly $200.00 pre-tax:&quot;, db.execute(&quot;SELECT COUNT(*) FROM r WHERE ROUND(pre_usd,2)=200&quot;).fetchone()[0])
+print(&quot;Orders with split refunds:&quot;, db.execute(&quot;SELECT COUNT(*) FROM (SELECT order_id FROM r GROUP BY order_id HAVING COUNT(*)&gt;1)&quot;).fetchone()[0],
+      &quot;| non-USD requests:&quot;, db.execute(&quot;SELECT COUNT(*) FROM r WHERE currency&lt;&gt;'USD'&quot;).fetchone()[0])
+print()
+cols = [(&quot;a_raw_gt&quot;, &quot;A  per refund, amount as stored, &gt; 200&quot;),
+        (&quot;b_usd_gt&quot;, &quot;B  per refund, converted to USD, &gt; 200&quot;),
+        (&quot;c_usd_ge&quot;, &quot;C  per refund, USD, &gt;= 200&quot;),
+        (&quot;d_pretax_gt&quot;, &quot;D  per refund, USD pre-tax, &gt; 200&quot;),
+        (&quot;e_order_cum&quot;, &quot;E  per order, running total, &gt; 200&quot;),
+        (&quot;f_cust_day&quot;, &quot;F  per customer per day, running, &gt; 200&quot;)]
+print(f&quot;{'Reading':44}{'Alone':&gt;7}{'Escalate':&gt;10}{'$ moved without approval':&gt;27}&quot;)
+for c, label in cols:
+    alone, esc, money = db.execute(
+        f&quot;SELECT SUM({c}=0), SUM({c}=1), ROUND(SUM(CASE WHEN {c}=0 THEN incl_usd END),2) FROM verdicts&quot;).fetchone()
+    print(f&quot;{label:44}{alone:&gt;7}{esc:&gt;10}{money:&gt;27,.2f}&quot;)
+print()
+mn, mx = db.execute(f&quot;&quot;&quot;SELECT MIN(m), MAX(m) FROM (
+  {' UNION ALL '.join(f&quot;SELECT SUM(CASE WHEN {c}=0 THEN incl_usd END) AS m FROM verdicts&quot; for c,_ in cols)})&quot;&quot;&quot;).fetchone()
+print(f&quot;Spread in unapproved money between readings: ${mx-mn:,.2f}&quot;)
+s = &quot;+&quot;.join(c for c, _ in cols)
+flip = db.execute(f&quot;SELECT COUNT(*) FROM verdicts WHERE ({s}) NOT IN (0,6)&quot;).fetchone()[0]
+print(f&quot;Requests whose verdict depends on the reading: {flip} of {n} ({flip/n:.1%})&quot;)
+print()
+print(&quot;Verdict changes vs reading B (USD, per refund, &gt; 200):&quot;)
+for c, label in cols:
+    if c == &quot;b_usd_gt&quot;: continue
+    d = db.execute(f&quot;SELECT SUM({c}&lt;&gt;b_usd_gt), SUM({c}=1 AND b_usd_gt=0), SUM({c}=0 AND b_usd_gt=1) FROM verdicts&quot;).fetchone()
+    print(f&quot;  {label[:2].strip()}: {d[0]:&gt;3} change  ({d[1]} newly escalated, {d[2]} newly allowed)&quot;)
+print()
+print(&quot;Companion gaps (rules nobody wrote):&quot;)
+q = db.execute(&quot;&quot;&quot;SELECT COUNT(*), ROUND(SUM(over),2) FROM (
+  SELECT o.order_id, (SUM(f.amount_incl_tax) - o.order_total) * CASE o.currency WHEN 'USD' THEN 1.0 WHEN 'EUR' THEN 1.08 ELSE 1.27 END AS over
+  FROM orders o JOIN refunds f USING(order_id) GROUP BY o.order_id
+  HAVING SUM(f.amount_incl_tax) &gt; o.order_total + 0.05)&quot;&quot;&quot;).fetchone()
+print(f&quot;  Orders refunded for more than they cost: {q[0]}, excess ${q[1]:,.2f} (USD)&quot;)
+q = db.execute(&quot;&quot;&quot;SELECT COUNT(*), ROUND(SUM(r.incl_usd),2) FROM r JOIN orders o USING(order_id)
+  WHERE julianday(r.request_ts) - julianday(o.order_ts) &gt; 90&quot;&quot;&quot;).fetchone()
+print(f&quot;  Requests more than 90 days after the order: {q[0]}, ${q[1]:,.2f}&quot;)
+q = db.execute(&quot;&quot;&quot;SELECT COUNT(*), ROUND(SUM(r.incl_usd),2) FROM r JOIN orders o USING(order_id)
+  WHERE r.customer_id &lt;&gt; o.customer_id&quot;&quot;&quot;).fetchone()
+print(f&quot;  Requests from someone other than the order's customer: {q[0]}, ${q[1]:,.2f}&quot;)
+q = db.execute(&quot;&quot;&quot;SELECT COUNT(*), ROUND(SUM(v.incl_usd),2) FROM verdicts v JOIN r USING(request_id)
+  JOIN orders o USING(order_id)
+  WHERE b_usd_gt=0 AND julianday(r.request_ts) - julianday(o.order_ts) &gt; 90&quot;&quot;&quot;).fetchone()
+print(f&quot;  ...of the &gt;90-day requests, ones reading B lets the agent pay alone: {q[0]}, ${q[1]:,.2f}&quot;)
+q = db.execute(&quot;&quot;&quot;SELECT COUNT(*) FROM (
+  SELECT o.order_id FROM orders o JOIN refunds f USING(order_id) JOIN verdicts v USING(request_id)
+  GROUP BY o.order_id
+  HAVING SUM(f.amount_incl_tax) &gt; o.order_total + 0.05 AND MAX(v.b_usd_gt) = 0)&quot;&quot;&quot;).fetchone()
+print(f&quot;  ...over-refunded orders where reading B never asked a manager: {q[0]}&quot;)
+</code></pre>
+<p>The output, exactly as it printed on 6 December 2026:</p>
+<pre><code>Refund requests: 1072   Orders: 900   Total requested (USD incl. tax): $122,478.88
+Exactly $200.00 incl. tax: 3 | exactly $200.00 pre-tax: 3
+Orders with split refunds: 222 | non-USD requests: 195
+
+Reading                                       Alone  Escalate   $ moved without approval
+A  per refund, amount as stored, &gt; 200          941       131                  83,142.50
+B  per refund, converted to USD, &gt; 200          933       139                  81,439.89
+C  per refund, USD, &gt;= 200                      930       142                  80,839.89
+D  per refund, USD pre-tax, &gt; 200               961       111                  87,291.29
+E  per order, running total, &gt; 200              822       250                  68,368.06
+F  per customer per day, running, &gt; 200         847       225                  70,455.41
+
+Spread in unapproved money between readings: $18,923.23
+Requests whose verdict depends on the reading: 172 of 1072 (16.0%)
+
+Verdict changes vs reading B (USD, per refund, &gt; 200):
+  A:   8 change  (0 newly escalated, 8 newly allowed)
+  C:   3 change  (3 newly escalated, 0 newly allowed)
+  D:  28 change  (0 newly escalated, 28 newly allowed)
+  E: 111 change  (111 newly escalated, 0 newly allowed)
+  F:  86 change  (86 newly escalated, 0 newly allowed)
+
+Companion gaps (rules nobody wrote):
+  Orders refunded for more than they cost: 82, excess $13,613.06 (USD)
+  Requests more than 90 days after the order: 58, $6,009.02
+  Requests from someone other than the order's customer: 16, $3,251.40
+  ...of the &gt;90-day requests, ones reading B lets the agent pay alone: 53, $4,550.25
+  ...over-refunded orders where reading B never asked a manager: 63
+</code></pre>
+<p>Two notes on the code. The "orders with split refunds" line counts any order with more than one request, which includes the seeded over-refunds and repeat requests. And the readings use window functions ordered by timestamp, so a request escalates once the running total crosses $200, not retroactively. A different design (escalate the whole order once it crosses) is a seventh reading, and you'd need to say which one you want.</p>
+<h3>A rule card for AI agent business rules</h3>
+<p>This is the artifact. One card per conditional rule. I fill it before the rule goes to any drafting tool, and I keep it next to the formal policy as the thing the policy is tested against. It sits alongside the <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/ai-agent-job-description.md">AI agent job description template</a>, which holds the never-rules and the permission matrix. The job description says what the agent may touch at all. The rule card says under what conditions.</p>
+<p>Here it is, filled for the refund rule with the reading I'd propose to Northstar's finance lead. Your choices could differ. The point is that every field has an answer.</p>
+<figure><img alt="Filled rule card for an AI agent refund approval rule: actor, tool, aggregation window, boundary, currency, source of truth, on deny, escalation, companion rules, owner, eight test cases and enforcement point" src="https://prachitparikh.github.io/img/blog/prachit-parikh-ai-agent-business-rules-rule-card.png"></figure>
+<p>Test case 2 is the one that ends arguments. Test case 4 is the one that catches the reading most drafts get wrong. Test case 8 is the travel-companion case for refunds: allowed by the approval rule, wrong anyway.</p>
+<figure><img alt="Rows of server racks in a data centre, where AI agent policy enforcement runs outside the agent itself" src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/Wikimedia_Foundation_Servers-8055_35.jpg/1280px-Wikimedia_Foundation_Servers-8055_35.jpg"></figure><p><em>The enforcement point belongs in infrastructure the agent can't edit. The rule card's last field says where. Image: Victor Grigas, Wikimedia Commons, CC BY-SA 3.0.</em></p>
+<h3>Before you approve a generated rule</h3>
+<p>Greenlight's flow ends with a human approval. So does every other policy tool I know of. This is the checklist I'd run at that moment, whether the rule came from a person, an LLM or a trace.</p>
+<ol>
+<li>Read the formal rule back into plain English yourself, without looking at the original sentence. Does it say what the business meant?</li>
+<li>Find the comparison operator. Is the boundary inclusive, and does the rule card say the same?</li>
+<li>Find the unit. Currency, tax treatment, time zone for any "per day." If the formal rule doesn't name one, it's picking one silently.</li>
+<li>Find the grain. Per call, per order, per customer, per day, per agent. If the answer is "per call" for anything involving money, ask whether splitting is possible.</li>
+<li>Check where every input value comes from. An amount the agent passes in from a chat transcript is a value the agent controls.</li>
+<li>Run the rule card's test cases against the policy, including the exact boundary and the split. All must match.</li>
+<li>Look at the scenarios the tool says it would block. Then ask what it would allow that it shouldn't, because that list won't be shown to you.</li>
+<li>Name the companion rules. For each approved action, ask what else must stay true for the outcome to be right (the companion on the same booking, the order total).</li>
+<li>Confirm what happens on deny and who gets the escalation. A rule that blocks with no route out turns into a queue nobody owns.</li>
+</ol>
+<p>When the rule was mined from traces, add one more: compare it against the rule card written from the requirement, not against what the agent did last month.</p>
+<h3>Where I could be wrong, and what this leaves out</h3>
+<p>I'm not covering never-rules (hard prohibitions) here; the video and the job description template handle those. I'm also not covering how Greenlight's automated reasoning works inside. I haven't run it, and its docs are in preview.</p>
+<p>I could be overstating how often drafted rules pick the wrong reading. A good LLM given the sentence plus the procedure document might ask about the boundary or default to per-order. Greenlight's conflict checks might also flag some of these readings as inconsistent with other rules. If so, great. The rule card still gives you something to check the draft against.</p>
+<p>The fixture also overweights splits compared with a real refund log, because I seeded them on purpose. A shop with almost no split refunds would see readings B and E land closer together. Currency only matters if you take more than one. Run the script with your own mix before quoting my $18,923.23 to anyone.</p>
+<p>And there's a cost to this level of precision. Nine checks and a filled card per rule is slow. For an agent with 200 rules, that's real work. I'd still start with the rules that move money or touch customers, and accept looser cards for the rest.</p>
+<h3>What I'd do on Monday</h3>
+<p>Pick the one agent closest to production in your team. Pull its business rules into a list, every conditional rule, not just the never-rules. For each one with a number in it, paste the sentence into the <a href="https://prachitparikh.github.io/tools/requirements-ambiguity-checker.html">Requirements Ambiguity Checker</a> and collect the questions it raises.</p>
+<p>Take the three rules that move the most money and fill a rule card for each. Spend most of the time on the test cases. Write the exact-boundary case and the split case first, then the companion cases. Get the rule owner to agree the expected verdict for each case before anyone writes a formal policy.</p>
+<p>Then check the enforcement point. If the rule only lives in the system prompt, write that down as an open risk with an owner. The <a href="https://github.com/prachitparikh/ba-toolkit/blob/main/templates/ai-agent-test-plan.md">AI agent test plan</a> in the toolkit has a section for deterministic checks; the rule card's test cases go there.</p>
+<p>Evaluating a prebuilt agent instead of building one? Add a fit-gap row: "Can we state and test our own business rules outside the vendor's prompt?" My <a href="https://prachitparikh.github.io/blog/prebuilt-ai-agents-fit-gap.html">prebuilt AI agents fit-gap post</a> has the matrix.</p>
+<h3>Questions for you</h3>
+<ol>
+<li>When your team writes an approval limit for an agent or a workflow, who decides whether it's per transaction or cumulative, and is that decision written down anywhere?</li>
+<li>Have you seen a "rule nobody wrote" bite in production, the refund-companion equivalent of the traveler left on standby? What was the missing rule?</li>
+<li>If a tool drafts your agent's rules from past traces, what would you need to see before you'd sign them?</li>
+</ol>
+<p>Leave a comment with your answer, even a one-liner. I read every one, and the good ones end up in the next post with credit.</p>
+<p><strong>Read next:</strong> <a href="https://prachitparikh.github.io/blog/prebuilt-ai-agents-fit-gap.html">How to run a fit-gap on prebuilt AI agents</a>, or for the retry side of the same refund agent, <a href="https://prachitparikh.hashnode.dev/ai-agent-retry-idempotency">why an AI agent timeout means UNKNOWN</a>.</p>
+<p><em>Last updated: 10 December 2026.</em></p>
+<h3>References</h3>
+<ul>
+<li>Amazon Web Services, <a href="https://aws.amazon.com/greenlight/">AWS Greenlight product page</a> (preview; page dated 1 Dec 2026).</li>
+<li>Amazon, <a href="https://www.aboutamazon.com/news/aws/aws-greenlight-automated-reasoning-ai-agents">AWS Greenlight uses automated reasoning to keep AI agents on task</a> (1 Dec 2026).</li>
+<li>Todd Bishop, GeekWire, <a href="https://geekwire.com/2026/with-greenlight-aws-is-using-math-to-keep-ai-agents-from-going-rogue">With Greenlight, AWS is using math to keep AI agents from going rogue</a> (1 Dec 2026).</li>
+<li>iTWire, <a href="https://itwire.com/business-it-news/data/aws-re-invent-2026-wrap-ai-agents-get-a-home-a-budget-a-rulebook-and-a-security-guard">AWS re:Invent 2026 wrap: AI agents get a home, a budget, a rulebook and a security guard</a> (4 Dec 2026).</li>
+<li>TechRepublic, <a href="https://www.techrepublic.com/article/news-salesforce-personal-ai-agent-registration/">Salesforce personal AI agent registration</a> (December 2026).</li>
+<li>AI Automation Lab, <a href="https://substack.com/@prachitparikh/note/c-384057004">reply on my Substack Note about never-rules</a>.</li>
+</ul>
+<p>One line from re:Invent week stays with me. The iTWire wrap carries it: "AI pilots work because they have no customers, no auditors and no on-call rotation." The rule card is how you get a refund agent ready for all three.</p>
+<hr />
+<p>I'm Prachit Parikh, a business analyst. I turn what stakeholders ask for into requirements a team can test, check the data with SQL, and see changes through UAT. I keep free templates, including an AI agent job description with never-rules and a permission matrix, in my <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit</a> on <a href="https://github.com/prachitparikh">GitHub</a>, and I make short animated explainers on <a href="https://www.youtube.com/@PrachitParikh1">YouTube</a>. Besides Medium, I write on <a href="https://prachitparikh.substack.com">Substack</a>, <a href="https://prachitparikh.hashnode.dev">Hashnode</a>, <a href="https://dev.to/prachitparikh">Dev.to</a>, <a href="https://prachitparikh-ba.blogspot.com">Blogger</a> and <a href="https://prachitparikhblog.wordpress.com">WordPress</a>, and I answer questions on <a href="https://www.quora.com/profile/Prachit-Parikh-2">Quora</a>. You can also find me on <a href="https://www.linkedin.com/in/prachitp">LinkedIn</a>, <a href="https://bsky.app/profile/prachitparikh.bsky.social">Bluesky</a>, <a href="https://www.kaggle.com/prachitparikh">Kaggle</a>, <a href="https://www.credly.com/users/prachit-parikh">Credly</a>, <a href="https://www.crunchbase.com/person/prachit-parikh-ct">Crunchbase</a> and <a href="https://gravatar.com/prachitparikhba">Gravatar</a>. Everything is collected on <a href="https://prachitparikh.github.io/">my website</a>, <a href="https://prachitparikh.github.io/portfolio.html">my portfolio page</a> and <a href="https://sites.google.com/view/prachit-parikh">my profile hub</a>.</p>
