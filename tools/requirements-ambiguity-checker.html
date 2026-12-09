@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Requirements Ambiguity Checker | Prachit Parikh</title>
+<meta name="description" content="Free, offline requirements ambiguity checker for business analysts: paste requirements or acceptance criteria, see vague words, missing actors and unclear boundaries, and export the questions to ask.">
+<meta name="author" content="Prachit Parikh">
+<style>
+:root{--bg:#f6f8fb;--card:#fff;--ink:#14213d;--muted:#5b6475;--line:#dfe4ec;--blue:#1f5fbf;--teal:#0f8b8d;--ok:#1b7f4a;--okbg:#e5f5ec;--warn:#9a6200;--warnbg:#fff3d6;--bad:#b42318;--badbg:#fde8e6;--mark:#fff1a8;--chip:#eef2f8}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1525;--card:#152036;--ink:#e8edf6;--muted:#9aa6bb;--line:#26334d;--blue:#6ea3ff;--teal:#4cc9c0;--ok:#5fd394;--okbg:#123326;--warn:#f2c14e;--warnbg:#3a2e10;--bad:#ff8a7a;--badbg:#3d1714;--mark:#5c4d00;--chip:#1d2a44}}
+:root[data-theme="dark"]{--bg:#0e1525;--card:#152036;--ink:#e8edf6;--muted:#9aa6bb;--line:#26334d;--blue:#6ea3ff;--teal:#4cc9c0;--ok:#5fd394;--okbg:#123326;--warn:#f2c14e;--warnbg:#3a2e10;--bad:#ff8a7a;--badbg:#3d1714;--mark:#5c4d00;--chip:#1d2a44}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif}
+header{background:linear-gradient(135deg,#0b1f44,#1f5fbf 60%,#0f8b8d);color:#fff;padding:28px 16px 24px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px}
+header .wrap{padding:0}
+h1{margin:0 0 6px;font-size:clamp(1.5rem,4vw,2.1rem);line-height:1.2}
+header p{margin:0;max-width:760px;opacity:.92}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;font-size:.9rem}
+.top a{color:#fff;opacity:.9}
+button.theme{background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 12px;cursor:pointer}
+main{padding:20px 0 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px}
+label.big{font-weight:650;display:block;margin-bottom:6px}
+textarea{width:100%;min-height:200px;border:1px solid var(--line);border-radius:10px;padding:12px;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg);color:var(--ink);resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.btn{border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:9px;padding:9px 14px;font-weight:600;cursor:pointer;font-size:.95rem}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.hint{color:var(--muted);font-size:.88rem}
+details summary{cursor:pointer;font-weight:600}
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px;margin-top:10px}
+.rules label{display:flex;gap:8px;align-items:flex-start;font-size:.92rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg)}
+.stat b{display:block;font-size:1.6rem;line-height:1.1}
+.stat span{color:var(--muted);font-size:.85rem}
+.bars{margin-top:14px;display:grid;gap:6px}
+.bar{display:grid;grid-template-columns:minmax(120px,210px) 1fr 36px;gap:8px;align-items:center;font-size:.88rem}
+.bar i{display:block;height:10px;border-radius:6px;background:var(--teal)}
+.bar .track{background:var(--chip);border-radius:6px}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+.filters button{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;padding:5px 12px;cursor:pointer;font-size:.88rem}
+.filters button[aria-pressed="true"]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.item{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.item .head{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.item .text{font-size:.98rem}
+.item .num{color:var(--muted);font-size:.8rem;margin-right:6px}
+mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
+.badge{font-size:.78rem;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.Clear{background:var(--okbg);color:var(--ok)}.Check{background:var(--warnbg);color:var(--warn)}.Rewrite{background:var(--badbg);color:var(--bad)}
+ul.flags{margin:8px 0 0;padding-left:18px}
+ul.flags li{margin:4px 0;font-size:.9rem}
+ul.flags li em{font-style:normal;font-weight:650}
+ul.flags li span{color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:20px}
+footer{color:var(--muted);font-size:.85rem;padding:0 0 30px}
+footer a{color:var(--blue)}
+.sr{position:absolute;left:-9999px}
+@media (max-width:560px){.bar{grid-template-columns:110px 1fr 30px}.item .head{flex-direction:column}}
+@media print{header,.no-print{display:none}.card{border:none}body{background:#fff;color:#000}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top"><a href="https://prachitparikh.github.io/">Prachit Parikh · BA Toolkit</a><button class="theme" id="theme" type="button" aria-label="Switch light or dark theme">Theme</button></div>
+    <h1>Requirements Ambiguity Checker</h1>
+    <p>Paste requirements, user stories or acceptance criteria, one per line. You get every phrase two readers could take two ways, and the question to ask before anyone builds or tests it. Runs in your browser. Nothing leaves this page.</p>
+  </div>
+</header>
+<main class="wrap">
+  <section class="card no-print">
+    <label class="big" for="input">Requirements (one per line)</label>
+    <textarea id="input" spellcheck="false" placeholder="The system should send the refund confirmation quickly.&#10;Refunds over $200 need manager approval."></textarea>
+    <div class="row">
+      <button class="btn primary" id="run" type="button">Check requirements</button>
+      <button class="btn" id="sample" type="button">Load the Northstar example</button>
+      <button class="btn" id="clear" type="button">Clear</button>
+      <span class="hint" id="count">0 lines</span>
+    </div>
+    <details style="margin-top:14px">
+      <summary>Which checks to run</summary>
+      <div class="rules" id="rules"></div>
+      <p class="hint">Tip: turn off "Absolute word" when you review access rules ("only managers can..."), where "only" is the point.</p>
+    </details>
+  </section>
+
+  <section class="card" id="summary" hidden>
+    <h2 style="margin:0 0 12px;font-size:1.2rem">Summary</h2>
+    <div class="stats" id="stats"></div>
+    <div class="bars" id="bars"></div>
+    <div class="row no-print">
+      <button class="btn" id="copy" type="button">Copy the questions</button>
+      <button class="btn" id="csv" type="button">Download CSV</button>
+      <button class="btn" id="print" type="button">Print</button>
+      <span class="hint" id="status" role="status"></span>
+    </div>
+  </section>
+
+  <section class="card" id="results" hidden>
+    <h2 style="margin:0 0 8px;font-size:1.2rem">Line by line</h2>
+    <div class="filters no-print" id="filters" role="group" aria-label="Filter by verdict"></div>
+    <div id="list"></div>
+  </section>
+
+  <section class="card">
+    <h2 style="margin:0 0 8px;font-size:1.2rem">How to read the results</h2>
+    <p style="margin:0 0 8px"><b>Clear</b> means no flags. <b>Check</b> means one or two flags. <b>Rewrite</b> means three or more. A flag is a question, not a defect: some will be fine once you've asked. The checker uses word patterns, so it can't know your domain. Read every flag as a person.</p>
+    <p class="hint" style="margin:0">On 625 real requirements from a public research dataset, the most common flags were several obligations in one line, no actor, and absolute words. Classic vague words like "easy" showed up in about 1 in 10.</p>
+  </section>
+</main>
+<footer class="wrap">
+  Made by Prachit Parikh, business analyst. More at <a href="https://prachitparikh.github.io">prachitparikh.github.io</a> and <a href="https://www.youtube.com/@PrachitParikh1">youtube.com/@PrachitParikh1</a>. Free templates: <a href="https://github.com/prachitparikh/ba-toolkit">BA Toolkit on GitHub</a>. MIT license. Example data is fictional (Northstar Systems).
+</footer>
+<script>
+// Requirements Ambiguity Checker: rule engine (shared by the HTML tool and the dataset run)
+// Made by Prachit Parikh. MIT license.
+(function (root) {
+  'use strict';
+
+  function words(list) {
+    return list.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'); }).join('|');
+  }
+
+  var RULES = [
+    {
+      id: 'vague',
+      label: 'Vague word',
+      re: new RegExp('\\b(' + words([
+        'quickly', 'quick', 'fast', 'rapid', 'rapidly', 'promptly', 'timely', 'in a timely manner', 'as soon as possible', 'asap',
+        'easy', 'easily', 'easy to use', 'user-friendly', 'user friendly', 'intuitive', 'intuitively', 'simple', 'simply',
+        'efficient', 'efficiently', 'flexible', 'robust', 'seamless', 'seamlessly', 'smooth', 'smoothly',
+        'appropriate', 'appropriately', 'adequate', 'adequately', 'sufficient', 'sufficiently', 'reasonable', 'reasonably',
+        'acceptable', 'normal', 'normally', 'typical', 'typically', 'minimal', 'optimal', 'optimum', 'best possible',
+        'state-of-the-art', 'state of the art', 'modern', 'high quality', 'high-quality', 'good', 'nice', 'clean',
+        'reliable', 'scalable', 'secure', 'securely', 'significant', 'significantly', 'large', 'small', 'many', 'few',
+        'several', 'various', 'some', 'most', 'usually', 'often', 'frequently', 'regularly', 'periodically',
+        'real-time', 'real time', 'near real-time', 'instantly', 'immediately', 'up to date', 'up-to-date', 'relevant'
+      ]) + ')\\b', 'gi'),
+      ask: 'What number or observable result does this word stand for? Who decides it?'
+    },
+    {
+      id: 'escape',
+      label: 'Escape clause',
+      re: new RegExp('\\b(' + words([
+        'where possible', 'if possible', 'when possible', 'as possible', 'where appropriate', 'as appropriate', 'if appropriate',
+        'as required', 'as needed', 'if needed', 'if necessary', 'where necessary', 'as necessary', 'where applicable',
+        'if applicable', 'as applicable', 'to the extent possible', 'at a minimum', 'but not limited to', 'and so on',
+        'etc', 'and the like', 'or similar', 'or equivalent', 'tbd', 'tbc', 'tba', 'to be determined', 'to be confirmed'
+      ]) + ')\\b', 'gi'),
+      ask: 'This lets anyone off the hook. When exactly does it apply, and who decides? If it is still open, give it an owner and a date.'
+    },
+    {
+      id: 'weak',
+      label: 'Weak verb',
+      re: /\b(should|may|might|could|ideally|preferably|try to|attempt to|strive to|aim to|support|supports|handle|handles|allow for|be capable of)\b/gi,
+      ask: 'Is this mandatory or optional? "Should", "may", "support" and "handle" can be read either way. Say what must happen.'
+    },
+    {
+      id: 'andor',
+      label: 'And/or',
+      re: /\b(and\s*\/\s*or|and or)\b|\b[a-z]+\/[a-z]+\b/gi,
+      ask: 'Both, either, or exactly one? A slash or "and/or" leaves that open.'
+    },
+    {
+      id: 'boundary',
+      label: 'Unclear boundary',
+      re: /(?<!\b(?:no|not)\s)\b(over|above|more than|greater than|exceeding|exceeds|exceed|under|below|less than|fewer than|up to|within|between|before|after|until|by)\s+(\$|£|€)?\d[\d,.]*/gi,
+      ask: 'Is the boundary value itself included? Write the edge case as a test (exactly at the limit).'
+    },
+    {
+      id: 'time',
+      label: 'Time without a zone or calendar',
+      re: /\b(\d{1,2}(:\d{2})?\s?(am|pm)|midnight|noon|end of (the )?(day|month|week|quarter|year)|eod|eom|business hours|business days?|working days?|office hours|overnight|daily|nightly|weekly|monthly)\b/gi,
+      ask: 'Which time zone and which calendar (holidays, weekends, fiscal vs calendar month)?'
+    },
+    {
+      id: 'absolute',
+      label: 'Absolute word',
+      re: /\b(all|every(?!\s+\d)|always|never|none|no one|nobody|only|at all times|under no circumstances)\b|\b100%/gi,
+      ask: 'Really no exceptions? Name one case that might break it, and how it will be tested.'
+    },
+    {
+      id: 'comparative',
+      label: 'Comparison with no baseline',
+      re: /\b(better|faster|slower|easier|improved?|improves|enhanced?|increased?|reduced?|reduces|minimi[sz]ed?|maximi[sz]ed?|optimi[sz]ed?|more efficient|less efficient)\b/gi,
+      ask: 'Compared with what, by how much, and measured how?'
+    },
+    {
+      id: 'passive',
+      label: 'No actor',
+      re: /\b(be|been|being|is|are|was|were)\s+(\w+ed|sent|sent|shown|given|done|made|kept|built|written|known|seen|taken|held|paid|set)\b(?![^.]*\bby\b)/gi,
+      ask: 'Who or what does this? A user, the system, a named job? Passive voice hides the actor.'
+    },
+    {
+      id: 'multiple',
+      label: 'Several requirements in one',
+      test: function (text) {
+        var m = text.match(/\b(shall|must|will|should|needs to|has to)\b/gi);
+        return (m && m.length > 1) ? [{ index: 0, match: m.length + ' obligations' }] : [];
+      },
+      ask: 'Split it so each line can pass or fail on its own.'
+    }
+  ];
+
+  function check(text, enabled) {
+    var issues = [];
+    RULES.forEach(function (rule) {
+      if (enabled && enabled[rule.id] === false) return;
+      if (rule.test) {
+        rule.test(text).forEach(function (m) { issues.push({ rule: rule.id, label: rule.label, match: m.match, index: -1, length: 0, ask: rule.ask }); });
+        return;
+      }
+      rule.re.lastIndex = 0;
+      var m;
+      while ((m = rule.re.exec(text)) !== null) {
+        if (rule.id === 'andor' && /^\d|https?|n\/a|\bw\/o\b/i.test(m[0])) continue;
+        issues.push({ rule: rule.id, label: rule.label, match: m[0], index: m.index, length: m[0].length, ask: rule.ask });
+        if (m[0].length === 0) rule.re.lastIndex++;
+      }
+    });
+    // drop overlaps: keep the first rule that claimed a span
+    issues.sort(function (a, b) { return a.index - b.index; });
+    var kept = [], lastEnd = -1;
+    issues.forEach(function (i) {
+      if (i.index < 0) { kept.push(i); return; }
+      if (i.index >= lastEnd) { kept.push(i); lastEnd = i.index + i.length; }
+    });
+    return kept;
+  }
+
+  function verdict(issues) {
+    var n = issues.length;
+    if (n === 0) return 'Clear';
+    if (n <= 2) return 'Check';
+    return 'Rewrite';
+  }
+
+  var api = { RULES: RULES, check: check, verdict: verdict };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AmbiguityChecker = api;
+})(this);
+
+</script>
+<script>
+(function(){
+  'use strict';
+  var C = window.AmbiguityChecker;
+  var $ = function(id){ return document.getElementById(id); };
+  var SAMPLE = [
+    'The system should send the refund confirmation email quickly.',
+    'Refunds over $200 need manager approval.',
+    'Refund requests are reviewed and approved within 2 business days.',
+    'The agent must never issue a refund and must log every decision.',
+    'Customers can view their refund history and/or download it as a PDF.',
+    'The returns page shall load faster than the current page.',
+    'Returns received after 5 PM are processed the next day.',
+    'Where possible, the system will reuse the original payment method, etc.',
+    'A customer can request a refund for an order delivered in the last 30 days, counted from the delivery date in the customer\'s time zone.',
+    'When a customer submits a refund of $200.00 or more, the system assigns it to the returns manager queue no more than 15 minutes later.'
+  ].join('\n');
+
+  var enabled = {};
+  var lastResults = [];
+  var filter = 'All';
+
+  // rule toggles
+  C.RULES.forEach(function(r){
+    enabled[r.id] = true;
+    var l = document.createElement('label');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = true; cb.id = 'rule-' + r.id;
+    cb.addEventListener('change', function(){ enabled[r.id] = cb.checked; if (lastResults.length) run(); });
+    var t = document.createElement('span');
+    t.innerHTML = '<b>' + esc(r.label) + '</b><br><span class="hint">' + esc(r.ask) + '</span>';
+    l.appendChild(cb); l.appendChild(t); $('rules').appendChild(l);
+  });
+
+  ['All','Rewrite','Check','Clear'].forEach(function(f){
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = f; b.setAttribute('aria-pressed', f === 'All' ? 'true' : 'false');
+    b.addEventListener('click', function(){ filter = f; Array.prototype.forEach.call($('filters').children, function(x){ x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); renderList(); });
+    $('filters').appendChild(b);
+  });
+
+  function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
+  function lines(){ return $('input').value.split(/\r?\n/).map(function(s){ return s.trim(); }).filter(function(s){ return s.length; }); }
+
+  function updateCount(){ var n = lines().length; $('count').textContent = n + (n === 1 ? ' line' : ' lines'); }
+
+  function highlight(text, issues){
+    var spans = issues.filter(function(i){ return i.index >= 0; }).sort(function(a,b){ return a.index - b.index; });
+    var out = '', pos = 0;
+    spans.forEach(function(i){
+      if (i.index < pos) return;
+      out += esc(text.slice(pos, i.index)) + '<mark title="' + esc(i.label) + '">' + esc(text.substr(i.index, i.length)) + '</mark>';
+      pos = i.index + i.length;
+    });
+    return out + esc(text.slice(pos));
+  }
+
+  function run(){
+    var ls = lines();
+    if (!ls.length){ $('status').textContent = ''; $('summary').hidden = true; $('results').hidden = true; lastResults = []; return; }
+    lastResults = ls.map(function(t, idx){ var is = C.check(t, enabled); return { n: idx + 1, text: t, issues: is, verdict: C.verdict(is) }; });
+    renderSummary(); renderList();
+    $('summary').hidden = false; $('results').hidden = false;
+  }
+
+  function renderSummary(){
+    var total = lastResults.length, v = { Clear:0, Check:0, Rewrite:0 }, flags = 0, perRule = {};
+    lastResults.forEach(function(r){
+      v[r.verdict]++; flags += r.issues.length;
+      var seen = {};
+      r.issues.forEach(function(i){ if (!seen[i.rule]){ perRule[i.rule] = (perRule[i.rule] || 0) + 1; seen[i.rule] = 1; } });
+    });
+    $('stats').innerHTML =
+      stat(total, 'lines checked') + stat(flags, 'flags (questions to ask)') +
+      stat(v.Clear, 'Clear') + stat(v.Check, 'Check (1-2 flags)') + stat(v.Rewrite, 'Rewrite (3+ flags)');
+    var max = 0; C.RULES.forEach(function(r){ max = Math.max(max, perRule[r.id] || 0); });
+    $('bars').innerHTML = C.RULES.filter(function(r){ return enabled[r.id]; }).map(function(r){
+      var n = perRule[r.id] || 0, w = max ? Math.round(100 * n / max) : 0;
+      return '<div class="bar"><span>' + esc(r.label) + '</span><span class="track"><i style="width:' + w + '%"></i></span><span>' + n + '</span></div>';
+    }).join('') + '<p class="hint" style="margin:4px 0 0">Bars count lines with at least one flag of that type.</p>';
+  }
+
+  function stat(n, label){ return '<div class="stat"><b>' + n + '</b><span>' + esc(label) + '</span></div>'; }
+
+  function renderList(){
+    var rows = lastResults.filter(function(r){ return filter === 'All' || r.verdict === filter; });
+    if (!rows.length){ $('list').innerHTML = '<div class="empty">No lines in this group.</div>'; return; }
+    $('list').innerHTML = rows.map(function(r){
+      var flags = r.issues.map(function(i){ return '<li><em>' + esc(i.label) + ':</em> "' + esc(i.match) + '" <span>' + esc(i.ask) + '</span></li>'; }).join('');
+      return '<div class="item"><div class="head"><div class="text"><span class="num">#' + r.n + '</span>' + highlight(r.text, r.issues) + '</div><span class="badge ' + r.verdict + '">' + r.verdict + '</span></div>' + (flags ? '<ul class="flags">' + flags + '</ul>' : '') + '</div>';
+    }).join('');
+  }
+
+  function questionsText(){
+    var out = [];
+    lastResults.forEach(function(r){
+      if (!r.issues.length) return;
+      out.push('#' + r.n + ' ' + r.text);
+      r.issues.forEach(function(i){ out.push('  - ' + i.label + ' ("' + i.match + '"): ' + i.ask); });
+      out.push('');
+    });
+    return out.join('\n') || 'No questions: every line came back Clear.';
+  }
+
+  function csvCell(s){ s = String(s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+
+  function csvText(){
+    var rows = [['line','requirement','verdict','flag','matched_text','question_to_ask','answer','owner']];
+    lastResults.forEach(function(r){
+      if (!r.issues.length){ rows.push([r.n, r.text, r.verdict, '', '', '', '', '']); return; }
+      r.issues.forEach(function(i){ rows.push([r.n, r.text, r.verdict, i.label, i.match, i.ask, '', '']); });
+    });
+    return rows.map(function(row){ return row.map(csvCell).join(','); }).join('\r\n');
+  }
+
+  function say(msg){ $('status').textContent = msg; }
+
+  $('run').addEventListener('click', run);
+  $('sample').addEventListener('click', function(){ $('input').value = SAMPLE; updateCount(); run(); });
+  $('clear').addEventListener('click', function(){ $('input').value = ''; updateCount(); run(); $('input').focus(); });
+  $('input').addEventListener('input', updateCount);
+  $('input').addEventListener('keydown', function(e){ if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') run(); });
+  $('copy').addEventListener('click', function(){
+    var t = questionsText();
+    var done = function(){ say('Questions copied.'); };
+    if (navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done, function(){ fallbackCopy(t); }); }
+    else fallbackCopy(t);
+  });
+  function fallbackCopy(t){
+    var ta = document.createElement('textarea'); ta.value = t; ta.className = 'sr'; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); say('Questions copied.'); } catch (e) { say('Copy blocked by the browser. Use Download CSV instead.'); }
+    document.body.removeChild(ta);
+  }
+  $('csv').addEventListener('click', function(){
+    var blob = new Blob(['﻿' + csvText()], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'ambiguity-questions.csv';
+    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    say('CSV downloaded.');
+  });
+  $('print').addEventListener('click', function(){ window.print(); });
+  $('theme').addEventListener('click', function(){
+    var root = document.documentElement;
+    var dark = root.getAttribute('data-theme') ? root.getAttribute('data-theme') === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.setAttribute('data-theme', dark ? 'light' : 'dark');
+  });
+  updateCount();
+})();
+</script>
+</body>
+</html>
