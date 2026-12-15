@@ -421,6 +421,7 @@ WHERE NOT EXISTS (SELECT 1 FROM links WHERE src = i.id)
 </code></pre>
 <p>That returns one row: <code>RPT-03</code>, "Excel: weekly refund KPIs (shared drive)". It's real, Dana's team uses it every Monday, and it almost certainly reads the approval state. But nobody linked it, so the blast radius doesn't include it.</p>
 <p>I run this orphan check before every impact analysis, not after. An orphan that shares a word with the change is a question for its owner: "does this read the approval state?" If yes, link it and rerun the walk.</p>
+<p><strong>Related video:</strong> the same thing happens in a gap analysis. In <a href="https://www.youtube.com/watch?v=8YLg22ElqT8">Gap Analysis with AI: 12 Gaps, 4 Were Fake</a>, the gap that would break month-end is a Friday spreadsheet no system knows about (6 minutes).</p>
 <h3>Query 5: why reading for keywords isn't enough</h3>
 <p>A fair question at this point: why not just search the documents for "refund" and "limit"? I ran that too, against the same item names, and compared it with the walk.</p>
 <div class="tbl"><table>
